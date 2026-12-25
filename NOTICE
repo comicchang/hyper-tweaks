@@ -1,8 +1,10 @@
 HyperTweaks
-Copyright 2026 comicchang
+Copyright (c) 2026 comicchang
 
-This product includes software consolidated from:
-- carwith-all-apps (Apache-2.0)
-- hyper-search-plus (Apache-2.0)
-- hyper-nfc-cycle (Apache-2.0)
-- eva-ui-android (Apache-2.0)
+This product is licensed under the MIT + No Capture License (MITNC-1.1 / LicenseRef-MITNC-1.1).
+
+Consolidated from:
+- carwith-all-apps (former archived repo, relicensed under MITNC-1.1)
+- hyper-search-plus (former archived repo, relicensed under MITNC-1.1)
+- hyper-nfc-cycle (former archived repo, relicensed under MITNC-1.1)
+- eva-ui-android (MITNC-1.1)

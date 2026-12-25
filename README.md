@@ -8,7 +8,7 @@
 
 **简体中文** | [English](README.en.md)
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![Xposed / Vector](https://img.shields.io/badge/Hook-LSPosed%20%2F%20Vector-orange.svg)](#三步上手)
 [![Target: HyperOS](https://img.shields.io/badge/Target-HyperOS-blue.svg)](#包含模块)
 [![EvaUI](https://img.shields.io/badge/UI-EvaUI%20Dual%20Skin-3482ff.svg)](#包含模块)
@@ -58,6 +58,6 @@ make check
 ALLOW_NEW_KEYSTORE=1 ./build.sh
 ```
 
-## 开源协议
+## 许可协议
 
-本项目基于 [Apache-2.0](LICENSE) 协议开源，另见 [NOTICE](NOTICE)。
+本项目基于 [MITNC-1.1](LICENSE)（MIT + No Capture License，`LicenseRef-MITNC-1.1`）发布，另见 [NOTICE](NOTICE)。

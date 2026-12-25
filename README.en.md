@@ -8,7 +8,7 @@
 
 [简体中文](README.md) | **English**
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![Xposed / Vector](https://img.shields.io/badge/Hook-LSPosed%20%2F%20Vector-orange.svg)](#setup)
 [![Target: HyperOS](https://img.shields.io/badge/Target-HyperOS-blue.svg)](#included-modules)
 [![EvaUI](https://img.shields.io/badge/UI-EvaUI%20Dual%20Skin-3482ff.svg)](#included-modules)
@@ -60,4 +60,4 @@ ALLOW_NEW_KEYSTORE=1 ./build.sh
 
 ## License
 
-Licensed under the [Apache-2.0](LICENSE) License. See [NOTICE](NOTICE).
+Licensed under the [MITNC-1.1](LICENSE) (MIT + No Capture License, `LicenseRef-MITNC-1.1`). See [NOTICE](NOTICE).
