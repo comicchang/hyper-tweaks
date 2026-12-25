@@ -28,7 +28,7 @@ This repository consolidates and supersedes three former standalone HyperOS twea
 | **CarWith** | `com.miui.carlink` | Unlocks CarWith head-unit projection whitelist and fullscreen gate, with per-app allowlist and built-in banking/finance app safety filter | [carwith-all-apps](https://github.com/comicchang/carwith-all-apps) |
 | **Search Plus** | `com.android.quicksearchbox` | Locks Google as web search engine (opens in system default browser), blocks H5 cloud suggestions locally, subprocess local app recall (Chinese, pinyin initials, mixed pinyin, package segments, 1-edit typo), offline 7-dimension zero-keyword recommendations, 3-day click Top Hit learning, built-in algorithm inspector & simulator, ad/mini-game removal | [hyper-search-plus](https://github.com/comicchang/hyper-search-plus) |
 | **NFC Cycle** | `com.android.nfc`, `com.miui.tsmclient` | Door-access cards only (excludes transit, bank, car keys); holds active card during reader contact and cycles to the next card only after explicit removal confirmation, screen-off capable | [hyper-nfc-cycle](https://github.com/comicchang/hyper-nfc-cycle) |
-| **iOS ANCS** | `com.milink.service` | Unlocks HyperOS 4 bidirectional iOS ANCS notification whitelist, filters BLE reconnect `PreExisting`/stale floods, in-memory SHA-256 LRU dedup, and offline local app icon mapping (zero extra permissions/network) | Built-in Clean-Room |
+| **iOS ANCS** | `com.milink.service` | Unlocks HyperOS 4 bidirectional iOS ANCS notification whitelist, filters BLE reconnect `PreExisting`/stale floods, in-memory SHA-256 LRU dedup, 75+ offline local app icon mappings, and deterministic offline initial badges (zero extra permissions/network) | Built-in Clean-Room |
 
 ## Architecture
 

@@ -28,7 +28,7 @@
 | **CarWith** | `com.miui.carlink` | 解除车机应用投屏白名单与全屏限制，支持自定义黑白名单、原厂白名单自动隐藏及银行/金融应用默认防误投屏 | [carwith-all-apps](https://github.com/comicchang/carwith-all-apps) |
 | **全局搜索** | `com.android.quicksearchbox` | 注入并锁定 Google 搜索引擎（默认浏览器直达）、本地拦截 H5 云端联想、子进程全量补召回（中文/拼音首字母简写/简全混拼/包名段/1 步错字容错）、离线 7 维零词智能推荐（频次/近期/时段熵/位置/序列转移/每日缺口/硬件锚点）、3 天精确点击 Top Hit 学习、内置算法细节与模拟试算面板、屏蔽广告与小游戏 | [hyper-search-plus](https://github.com/comicchang/hyper-search-plus) |
 | **NFC 门禁** | `com.android.nfc`、`com.miui.tsmclient` | 仅限门禁卡（自动排除公交卡/银行卡/车钥匙）；贴靠读卡器期间锁定当前卡，显式拿开确认离场后自动循环切到下一张卡，息屏可用 | [hyper-nfc-cycle](https://github.com/comicchang/hyper-nfc-cycle) |
-| **iOS 通知** | `com.milink.service` | 解锁 HyperOS 4 仅限 4 应用的 ANCS 双向通知白名单，源头过滤重连 `PreExisting` 旧消息、内存 SHA-256 去重与 50+ 本地 App 离线图标匹配（零额外权限/零外联） | Clean-Room 内置 |
+| **iOS 通知** | `com.milink.service` | 解锁 HyperOS 4 仅限 4 应用的 ANCS 双向通知白名单，源头过滤重连 `PreExisting` 旧消息、内存 SHA-256 去重、75+ 本地 App 离线图标匹配与未装应用彩色首字母徽标（零额外权限/零外联） | Clean-Room 内置 |
 
 ## 架构概览
 

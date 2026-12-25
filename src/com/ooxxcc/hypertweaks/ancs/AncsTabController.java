@@ -107,8 +107,8 @@ public final class AncsTabController implements MainActivity.TabController {
 
         swLocalIcons = new Switch(act);
         inCard.addView(ui.switchRow("ICO", ui.accent,
-                "离线匹配本地已装 App 图标",
-                "保留原厂 4 图标，其余 iOS 应用优先取本机对应安卓 App 图标（零联网/零 CDN）", swLocalIcons));
+                "离线匹配本地 App 图标与彩色徽标",
+                "保留原厂 4 图标，优先取本机对应安卓 App 图标，未安装则离线绘制首字母彩色徽标（零联网）", swLocalIcons));
         page.addView(inCard, ui.lpMatchWrap(0, 4));
 
         page.addView(ui.sectionHeader("小米 → iPhone 出站转发", "OUTBOUND"));

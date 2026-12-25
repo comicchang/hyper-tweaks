@@ -65,17 +65,21 @@ public final class AncsPolicy {
         m.put("com.tencent.ww", "com.tencent.wework");
         m.put("com.bytedance.ee.lark", "com.ss.android.lark");
         m.put("com.ss.iphone.lark", "com.ss.android.lark");
+        m.put("com.larksuite.suite", "com.larksuite.suite");
         m.put("com.alibaba.dingtalk", "com.alibaba.android.rimet");
         m.put("com.laiwang.dingtalk", "com.alibaba.android.rimet");
         m.put("ph.telegra.telegraph", "org.telegram.messenger");
         m.put("net.whatsapp.whatsapp", "com.whatsapp");
-        m.put("com.tinyspeck.chatlyio", "com.slack");
+        m.put("org.whispersystems.signal", "org.thoughtcrime.securesms");
+        m.put("jp.naver.line", "jp.naver.line.android");
+        m.put("com.tinyspeck.chatlyio", "com.Slack");
         m.put("com.hammerandchisel.discord", "com.discord");
         m.put("com.microsoft.skype.teams", "com.microsoft.teams");
         m.put("us.zoom.videomeetings", "us.zoom.videomeetings");
         // Social & Content
         m.put("com.sina.weibo", "com.sina.weibo");
         m.put("com.ss.iphone.ugc.aweme", "com.ss.android.ugc.aweme");
+        m.put("com.jiangjia.gif", "com.smile.gifmaker");
         m.put("com.xingin.discover", "com.xingin.xhs");
         m.put("tv.danmaku.bilianime", "tv.danmaku.bili");
         m.put("com.zhihu.ios", "com.zhihu.android");
@@ -87,14 +91,20 @@ public final class AncsPolicy {
         m.put("com.alipay.iphoneclient", "com.eg.android.AlipayGphone");
         m.put("com.unionpay.chsp", "com.unionpay");
         m.put("com.cmbchina.mpb", "cmb.pb");
+        m.put("cmb.pb", "cmb.pb");
         m.put("com.icbc.iphoneclient", "com.icbc");
         m.put("com.bankcomm.maidanba", "com.bankcomm.Bankcomm");
         m.put("com.boc.bocmbci", "com.chinamworld.bocmbci");
         m.put("com.abchina.ebank", "com.android.bankabc");
+        m.put("com.bankabc.iphonerelease", "com.android.bankabc");
         m.put("com.ccb.ccbmobilebank", "com.chinamworld.main");
+        m.put("com.ccb.ccbdemo", "com.chinamworld.main");
         // Commerce, Local Life & Travel
         m.put("com.taobao.taobao4iphone", "com.taobao.taobao");
+        m.put("com.tmall.tmalliphone", "com.tmall.wireless");
         m.put("com.taobao.fleamarket", "com.taobao.idlefish");
+        m.put("com.cainiao.cnwireless", "com.cainiao.wireless");
+        m.put("com.sf-express.waybill", "com.sf.activity");
         m.put("com.360buy.jdmobile", "com.jingdong.app.mall");
         m.put("com.xunmeng.pinduoduo", "com.xunmeng.pinduoduo");
         m.put("com.meituan.imeituan", "com.sankuai.meituan");
@@ -102,16 +112,28 @@ public final class AncsPolicy {
         m.put("me.ele.ios.eleme", "me.ele");
         m.put("com.dianping.dpscope", "com.dianping.v1");
         m.put("com.xiaojukeji.didi", "com.sdu.didi.psnger");
+        m.put("com.ubercab.uberclient", "com.ubercab");
         m.put("com.autonavi.amap", "com.autonavi.minimap");
         m.put("com.baidu.map", "com.baidu.BaiduMap");
+        m.put("com.google.maps", "com.google.android.apps.maps");
         m.put("cn.12306.rails12306", "com.MobileTicket");
         m.put("ctrip.com", "ctrip.android.view");
         m.put("com.umetrip.umetrip", "com.umetrip.android.msky.app");
-        // Mail, Productivity & Media
+        // Mail, Productivity, Media & Apple Built-in Fallbacks
         m.put("com.google.gmail", "com.google.android.gm");
         m.put("com.microsoft.office.outlook", "com.microsoft.office.outlook");
+        m.put("com.tencent.qqmail", "com.tencent.androidqqmail");
         m.put("com.apple.mobilemail", "com.android.email");
         m.put("com.apple.mobilecal", "com.android.calendar");
+        m.put("com.apple.facetime", "com.android.contacts");
+        m.put("com.apple.reminders", "com.miui.notes");
+        m.put("com.apple.mobilenotes", "com.miui.notes");
+        m.put("com.apple.mobileslideshow", "com.miui.gallery");
+        m.put("com.apple.findmy", "com.miui.cloudservice");
+        m.put("com.apple.passbook", "com.mipay.wallet");
+        m.put("com.apple.appstore", "com.xiaomi.market");
+        m.put("com.apple.mobiletimer", "com.android.deskclock");
+        m.put("com.apple.weather", "com.miui.weather2");
         m.put("com.netease.cloudmusic", "com.netease.cloudmusic");
         m.put("com.tencent.qqmusic", "com.tencent.qqmusic");
         m.put("com.apple.music", "com.apple.android.music");
@@ -119,6 +141,35 @@ public final class AncsPolicy {
         m.put("com.openai.chat", "com.openai.chatgpt");
         m.put("com.deepseek.chat", "com.deepseek.chat");
         IOS_TO_ANDROID = Collections.unmodifiableMap(m);
+    }
+
+    /** 离线首字母徽标调色板（高对比度、无刺眼纯色，按 bundleId 哈希稳定取色）。 */
+    private static final int[] BADGE_PALETTE = {
+            0xFF2563EB, 0xFF0891B2, 0xFF059669, 0xFFD97706,
+            0xFFDC2626, 0xFF7C3AED, 0xFFDB2777, 0xFF4F46E5,
+            0xFF0D9488, 0xFFEA580C, 0xFF0284C7, 0xFF65A30D
+    };
+
+    private static final Set<String> GENERIC_BUNDLE_SEGMENTS = new HashSet<>();
+
+    static {
+        String[] generic = {
+                "com", "net", "org", "io", "cn", "co", "me", "jp", "uk", "de", "ph", "tv", "app",
+                "ios", "iphone", "ipad", "apple", "mobile", "client", "release", "official",
+                "global", "prod", "main", "id", "suite", "discover", "ugc"
+        };
+        Collections.addAll(GENERIC_BUNDLE_SEGMENTS, generic);
+    }
+
+    /** 离线彩色首字母徽标规格（当本机未安装对应安卓应用时用于离线绘制图标）。 */
+    public static final class BadgeSpec {
+        public final String label;
+        public final int bgColor;
+
+        public BadgeSpec(String label, int bgColor) {
+            this.label = label;
+            this.bgColor = bgColor;
+        }
     }
 
     private AncsPolicy() {
@@ -186,6 +237,59 @@ public final class AncsPolicy {
 
     public static int mappedAppCount() {
         return IOS_TO_ANDROID.size();
+    }
+
+    /**
+     * 基于 iOS Bundle ID 离线推导确定性彩色首字母徽标（如 com.notion.id -> "NO"，com.apple.reminders -> "RE"）。
+     * 零网络请求，同一 Bundle ID 始终映射为固定配色与标签。
+     */
+    public static BadgeSpec deriveOfflineBadge(String iosBundleId) {
+        String norm = iosBundleId == null ? "" : iosBundleId.trim().toLowerCase(Locale.US);
+        if (norm.isEmpty()) {
+            return new BadgeSpec("iO", BADGE_PALETTE[0]);
+        }
+        String[] parts = norm.split("[._-]+");
+        String picked = "";
+        for (int i = parts.length - 1; i >= 0; i--) {
+            String seg = parts[i];
+            if (seg.isEmpty() || GENERIC_BUNDLE_SEGMENTS.contains(seg)) continue;
+            if (seg.startsWith("mobile") && seg.length() > 6) {
+                seg = seg.substring(6);
+            }
+            picked = seg;
+            break;
+        }
+        if (picked.isEmpty()) {
+            for (int i = parts.length - 1; i >= 0; i--) {
+                if (!parts[i].isEmpty()) {
+                    picked = parts[i];
+                    break;
+                }
+            }
+        }
+        StringBuilder alnum = new StringBuilder();
+        for (int i = 0; i < picked.length(); i++) {
+            char c = picked.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                alnum.append(c);
+            }
+        }
+        String clean = alnum.toString();
+        String label;
+        if (clean.isEmpty()) {
+            label = "iO";
+        } else if (clean.length() == 1) {
+            label = clean.toUpperCase(Locale.US);
+        } else {
+            label = Character.toUpperCase(clean.charAt(0)) + clean.substring(1, 2);
+        }
+        int hash = 0x811c9dc5;
+        for (int i = 0; i < norm.length(); i++) {
+            hash ^= norm.charAt(i);
+            hash *= 0x01000193;
+        }
+        int color = BADGE_PALETTE[(hash & 0x7fffffff) % BADGE_PALETTE.length];
+        return new BadgeSpec(label, color);
     }
 
     /**

@@ -6,6 +6,10 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.PowerManager;
@@ -13,7 +17,10 @@ import android.service.notification.StatusBarNotification;
 
 import com.ooxxcc.hypertweaks.MainHook;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -87,6 +94,12 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
 
     private final AncsPolicy.DedupGuard dedupGuard = new AncsPolicy.DedupGuard();
     private final ThreadLocal<String> currentIconBundle = new ThreadLocal<>();
+    private final Map<String, Bitmap> badgeCache = new LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+            return size() > 64;
+        }
+    };
     private volatile Config cachedConfig = Config.defaults();
     private volatile long lastConfigLoadMs = 0L;
     private volatile XSharedPreferences sharedPrefs;
@@ -161,9 +174,9 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                             if (src == null) {
                                 return;
                             }
-                            int eventId = invokeInt(src, "getEventID", -1);
-                            int eventFlag = invokeInt(src, "getEventFlag", 0);
-                            if (eventId >= 0) {
+                            int eventId = invokeIntWithFallback(src, -1, "getEventID", "eventID", "mEventID");
+                            int eventFlag = invokeIntWithFallback(src, -1, "getEventFlag", "getEventFlags", "eventFlag", "mEventFlags");
+                            if (eventId >= 0 && eventFlag >= 0) {
                                 param.setResult(AncsPolicy.shouldAcceptAncsSource(
                                         eventId, eventFlag, cfg.suppressStale));
                             }
@@ -226,7 +239,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                 return;
                             }
                             try {
-                                String appId = invokeString(data, "appIdentifier");
+                                String appId = invokeStringWithFallback(data, "appIdentifier", "getAppIdentifier", "mAppIdentifier");
                                 if (appId.isEmpty()) {
                                     return;
                                 }
@@ -234,7 +247,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                     param.setResult(null);
                                     return;
                                 }
-                                String date = invokeString(data, "date");
+                                String date = invokeStringWithFallback(data, "date", "getDate", "mDate");
                                 long now = System.currentTimeMillis();
                                 if (cfg.suppressStale && AncsPolicy.DedupGuard.isStaleReconnectRepush(
                                         date, now, cfg.staleSeconds * 1000L)) {
@@ -242,11 +255,12 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                     return;
                                 }
                                 if (cfg.dedupEnabled) {
-                                    String title = invokeString(data, "title");
-                                    String subtitle = invokeString(data, "subtitle");
-                                    String message = invokeString(data, "message");
-                                    Object src = invokeObj(data, "sourceDeviceInfo");
-                                    String deviceId = src != null ? invokeString(src, "deviceId") : "";
+                                    String title = invokeStringWithFallback(data, "title", "getTitle", "mTitle");
+                                    String subtitle = invokeStringWithFallback(data, "subtitle", "getSubtitle", "mSubtitle");
+                                    String message = invokeStringWithFallback(data, "message", "getMessage", "mMessage");
+                                    Object src = invokeObjWithFallback(data, "sourceDeviceInfo", "getSourceDeviceInfo", "mSourceDeviceInfo");
+                                    String deviceId = src != null
+                                            ? invokeStringWithFallback(src, "deviceId", "getDeviceId", "mDeviceId") : "";
                                     String key = AncsPolicy.DedupGuard.digest(
                                             deviceId, appId, date, title, subtitle, message);
                                     if (dedupGuard.checkAndMark(key, now)) {
@@ -298,6 +312,9 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                             Object ctxObj = param.args[0];
                             if (ctxObj instanceof Context) {
                                 Bitmap bmp = loadInstalledAppIcon((Context) ctxObj, iosBundle);
+                                if (bmp == null) {
+                                    bmp = getOrRenderOfflineBadge(iosBundle);
+                                }
                                 if (bmp != null) {
                                     param.setResult(bmp);
                                 }
@@ -334,11 +351,11 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                 if (AncsPolicy.isLoopbackPackage(sbn.getPackageName(), MainHook.PKG_SELF)) {
                                     return;
                                 }
-                                if (invokeInt(sub, "getDeviceSwitch", 0) != 1) {
+                                if (invokeIntWithFallback(sub, 0, "getDeviceSwitch", "deviceSwitch", "mDeviceSwitch") != 1) {
                                     return;
                                 }
-                                int devType = invokeInt(sub, "getDeviceType", -1);
-                                String devName = invokeString(sub, "getDeviceName");
+                                int devType = invokeIntWithFallback(sub, -1, "getDeviceType", "deviceType", "mDeviceType");
+                                String devName = invokeStringWithFallback(sub, "getDeviceName", "deviceName", "mDeviceName");
                                 if (!AncsPolicy.isIphoneTarget(devType, devName)) {
                                     return;
                                 }
@@ -388,25 +405,81 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static Object invokeObj(Object target, String name) {
-        if (target == null) {
+    private Bitmap getOrRenderOfflineBadge(String iosBundle) {
+        if (iosBundle == null || iosBundle.trim().isEmpty()) {
             return null;
         }
+        String key = iosBundle.trim().toLowerCase(Locale.US);
+        synchronized (badgeCache) {
+            Bitmap cached = badgeCache.get(key);
+            if (cached != null && !cached.isRecycled()) {
+                return cached;
+            }
+        }
         try {
-            Method m = target.getClass().getMethod(name);
-            return m.invoke(target);
+            AncsPolicy.BadgeSpec spec = AncsPolicy.deriveOfflineBadge(key);
+            final int size = 128;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+
+            Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bgPaint.setColor(spec.bgColor);
+            canvas.drawRoundRect(new RectF(4f, 4f, size - 4f, size - 4f), 30f, 30f, bgPaint);
+
+            Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            textPaint.setColor(Color.WHITE);
+            textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTextSize(spec.label.length() == 1 ? 64f : 52f);
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float baseline = size * 0.5f - (fm.ascent + fm.descent) * 0.5f;
+            canvas.drawText(spec.label, size * 0.5f, baseline, textPaint);
+
+            synchronized (badgeCache) {
+                badgeCache.put(key, bmp);
+            }
+            return bmp;
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    private static String invokeString(Object target, String name) {
-        Object v = invokeObj(target, name);
+    private static Object invokeObj(Object target, String name) {
+        return invokeObjWithFallback(target, name);
+    }
+
+    private static Object invokeObjWithFallback(Object target, String... names) {
+        if (target == null || names == null) {
+            return null;
+        }
+        Class<?> cls = target.getClass();
+        for (String name : names) {
+            try {
+                Method m = cls.getMethod(name);
+                return m.invoke(target);
+            } catch (Throwable ignored) {
+            }
+            Class<?> cur = cls;
+            while (cur != null && cur != Object.class) {
+                try {
+                    Field f = cur.getDeclaredField(name);
+                    f.setAccessible(true);
+                    return f.get(target);
+                } catch (Throwable ignored) {
+                    cur = cur.getSuperclass();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String invokeStringWithFallback(Object target, String... names) {
+        Object v = invokeObjWithFallback(target, names);
         return v != null ? String.valueOf(v) : "";
     }
 
-    private static int invokeInt(Object target, String name, int def) {
-        Object v = invokeObj(target, name);
+    private static int invokeIntWithFallback(Object target, int def, String... names) {
+        Object v = invokeObjWithFallback(target, names);
         return v instanceof Integer ? (Integer) v : def;
     }
 }

@@ -2,7 +2,7 @@
 
 ## 1.2.0
 
-- 新增 iOS ANCS 双向通知增强标签页（`com.milink.service`）：解锁双向应用通知白名单、拦截蓝牙重连 `PreExisting`/陈旧通知洪峰、纯内存 SHA-256 去重与 50+ 本地 App 离线图标匹配。
+- 新增 iOS ANCS 双向通知增强标签页（`com.milink.service`）：解锁双向应用通知白名单、拦截蓝牙重连 `PreExisting`/陈旧通知洪峰、纯内存 SHA-256 去重、多字段反射兜底、75+ 本地 App 离线图标匹配与未安装应用离线彩色首字母徽标。
 - 修复小米 `split_pinyin` 逗号分隔格式（`;zhi,fu,bao;`）解析，强化中文拼音首字母简写（如 `zfb` -> 支付宝）与简全混拼（`zhifb` / `gdditu`）召回排序，并新增 `a1.f.Q0` 客户端过滤放行保护。
 - 新增「查看内部算法细节与模拟试算」面板：实时呈现运行参数与常量、下拉零词 7 维完整拆解、端侧点击学习表（3 天精确 Top Hit / 7 天衰减）及最近搜索逐候选打分拆解，支持内置实时输入试算与一键复制报告。
 - 修复 `SearchPlusHook` 零词日志脱敏（仅记录位置类别标签，不输出 Wi-Fi SSID/BSSID 或坐标），补齐 `XSharedPreferences` 编译 stub。

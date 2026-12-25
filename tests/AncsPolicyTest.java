@@ -63,7 +63,22 @@ public final class AncsPolicyTest {
         check(!AncsPolicy.hasXiaomiNativeAppleIcon("com.alipay.iphoneclient"), "third-party iOS app uses local mapper");
         check("com.eg.android.AlipayGphone".equals(AncsPolicy.mapToAndroidPackage("com.alipay.iphoneclient")), "Alipay mapped");
         check("com.ss.android.lark".equals(AncsPolicy.mapToAndroidPackage("com.bytedance.ee.lark")), "Lark mapped");
-        check(AncsPolicy.mappedAppCount() >= 45, "mapped app count >= 45");
+        check("com.smile.gifmaker".equals(AncsPolicy.mapToAndroidPackage("com.jiangjia.gif")), "Kuaishou mapped");
+        check("org.thoughtcrime.securesms".equals(AncsPolicy.mapToAndroidPackage("org.whispersystems.signal")), "Signal mapped");
+        check("com.google.android.apps.maps".equals(AncsPolicy.mapToAndroidPackage("com.google.Maps")), "Google Maps mapped");
+        check("com.Slack".equals(AncsPolicy.mapToAndroidPackage("com.tinyspeck.chatlyio")), "Slack package exact case");
+        check(AncsPolicy.mappedAppCount() >= 70, "mapped app count >= 70");
+
+        AncsPolicy.BadgeSpec b1 = AncsPolicy.deriveOfflineBadge("com.notion.id");
+        AncsPolicy.BadgeSpec b2 = AncsPolicy.deriveOfflineBadge("COM.NOTION.ID");
+        check("No".equals(b1.label) && b1.bgColor == b2.bgColor, "Notion badge deterministic");
+        AncsPolicy.BadgeSpec bRem = AncsPolicy.deriveOfflineBadge("com.apple.reminders");
+        check("Re".equals(bRem.label), "Reminders badge label");
+        AncsPolicy.BadgeSpec bMail = AncsPolicy.deriveOfflineBadge("com.apple.mobilemail");
+        check("Ma".equals(bMail.label), "MobileMail strips mobile prefix");
+        AncsPolicy.BadgeSpec bEmpty = AncsPolicy.deriveOfflineBadge("");
+        check("iO".equals(bEmpty.label), "empty bundle fallback badge");
+
         check(AncsPolicy.clampStaleSeconds(5L) == 15L, "clamp min stale seconds");
         check(AncsPolicy.clampStaleSeconds(9999L) == 3600L, "clamp max stale seconds");
 
