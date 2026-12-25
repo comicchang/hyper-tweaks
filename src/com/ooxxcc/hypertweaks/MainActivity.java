@@ -21,7 +21,7 @@ import com.ooxxcc.hypertweaks.search.SearchTabController;
 
 /**
  * HyperTweaks 统一配置主界面（与 XDoubaoIME 等全系列模块保持一致的 EvaUi 固定顶栏分页布局）：
- * - 固定页眉 + 3 标签切换条（CarWith / 全局搜索 / NFC 门禁）+ 分隔轨 + 独立滚动内容区；
+ * - 固定页眉 + 4 标签切换条（CarWith / 全局搜索 / NFC 门禁 / iOS 通知）+ 分隔轨 + 独立滚动内容区；
  * - 顶部重启按钮按当前标签定向重启对应宿主，互不干扰；
  * - 底部统一提供标准界面 ↔ EVA 三态主题切换。
  */
@@ -157,7 +157,7 @@ public class MainActivity extends Activity {
             topArea.addView(sub);
         }
 
-        // 3 标签分页栏（与 XDoubaoIME 同款 ui.chip 风格）
+        // 4 标签分页栏（与 XDoubaoIME 同款 ui.chip 风格）
         tabContainer = new LinearLayout(this);
         tabContainer.setOrientation(LinearLayout.HORIZONTAL);
         tabContainer.setPadding(0, ui.dp(10), 0, ui.dp(2));

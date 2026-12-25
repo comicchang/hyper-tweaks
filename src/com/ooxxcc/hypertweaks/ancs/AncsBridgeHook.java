@@ -100,6 +100,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
             return size() > 64;
         }
     };
+    private final Object configLock = new Object();
     private volatile Config cachedConfig = Config.defaults();
     private volatile long lastConfigLoadMs = 0L;
     private volatile XSharedPreferences sharedPrefs;
@@ -132,31 +133,38 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
 
     private Config readConfig() {
         long now = System.currentTimeMillis();
-        if ((now - lastConfigLoadMs) < CONFIG_TTL_MS && cachedConfig != null) {
+        Config snap = cachedConfig;
+        if ((now - lastConfigLoadMs) < CONFIG_TTL_MS && snap != null) {
+            return snap;
+        }
+        synchronized (configLock) {
+            now = System.currentTimeMillis();
+            if ((now - lastConfigLoadMs) < CONFIG_TTL_MS && cachedConfig != null) {
+                return cachedConfig;
+            }
+            lastConfigLoadMs = now;
+            try {
+                if (sharedPrefs == null) {
+                    sharedPrefs = new XSharedPreferences(MainHook.PKG_SELF, AncsPolicy.PREFS_NAME);
+                }
+                sharedPrefs.reload();
+                if (sharedPrefs.getFile() != null && sharedPrefs.getFile().canRead()) {
+                    cachedConfig = new Config(
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_MASTER, true),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_UNLOCK_INCOMING, true),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_UNLOCK_OUTGOING, true),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_OUTGOING_ONLY_LOCKED, true),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_SUPPRESS_STALE, true),
+                            sharedPrefs.getLong(AncsPolicy.KEY_STALE_SECONDS, AncsPolicy.DEFAULT_STALE_SECONDS),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_DEDUP_ENABLED, true),
+                            sharedPrefs.getBoolean(AncsPolicy.KEY_LOCAL_ICONS, true),
+                            AncsPolicy.parseBlockedBundles(
+                                    sharedPrefs.getString(AncsPolicy.KEY_BLOCKED_BUNDLES, "")));
+                }
+            } catch (Throwable ignored) {
+            }
             return cachedConfig;
         }
-        lastConfigLoadMs = now;
-        try {
-            if (sharedPrefs == null) {
-                sharedPrefs = new XSharedPreferences(MainHook.PKG_SELF, AncsPolicy.PREFS_NAME);
-            }
-            sharedPrefs.reload();
-            if (sharedPrefs.getFile().canRead()) {
-                cachedConfig = new Config(
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_MASTER, true),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_UNLOCK_INCOMING, true),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_UNLOCK_OUTGOING, true),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_OUTGOING_ONLY_LOCKED, true),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_SUPPRESS_STALE, true),
-                        sharedPrefs.getLong(AncsPolicy.KEY_STALE_SECONDS, AncsPolicy.DEFAULT_STALE_SECONDS),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_DEDUP_ENABLED, true),
-                        sharedPrefs.getBoolean(AncsPolicy.KEY_LOCAL_ICONS, true),
-                        AncsPolicy.parseBlockedBundles(
-                                sharedPrefs.getString(AncsPolicy.KEY_BLOCKED_BUNDLES, "")));
-            }
-        } catch (Throwable ignored) {
-        }
-        return cachedConfig;
     }
 
     private boolean hookIncomingValid(ClassLoader cl) {
@@ -480,6 +488,12 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
 
     private static int invokeIntWithFallback(Object target, int def, String... names) {
         Object v = invokeObjWithFallback(target, names);
-        return v instanceof Integer ? (Integer) v : def;
+        if (v instanceof Byte) {
+            return ((Byte) v) & 0xFF;
+        }
+        if (v instanceof Number) {
+            return ((Number) v).intValue();
+        }
+        return def;
     }
 }

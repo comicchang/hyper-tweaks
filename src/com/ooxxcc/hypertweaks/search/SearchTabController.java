@@ -478,7 +478,7 @@ public final class SearchTabController implements MainActivity.TabController {
         TextView copyBtn = ui.secondaryButton(ui.pick("COPY // 复制报告", "复制诊断文本"));
         copyBtn.setOnClickListener(v -> {
             String full = "=== 运行参数与常量 ===\n" + mAlgoParams
-                    + "\n\n=== 下拉零词 ATX 7 维拆解 ===\n" + mAlgoZkwDetail
+                    + "\n\n=== 下拉零词 7 维拆解 ===\n" + mAlgoZkwDetail
                     + "\n\n=== 端侧点击学习表 (3d/7d) ===\n" + mAlgoClickTable
                     + "\n\n=== 最近搜索逐候选拆解 ===\n" + mAlgoSearchDetail;
             try {
