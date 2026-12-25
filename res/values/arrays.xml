@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposedscope">
+        <item>com.miui.carlink</item>
+        <item>com.android.quicksearchbox</item>
+        <item>com.android.nfc</item>
+        <item>com.miui.tsmclient</item>
+        <item>com.milink.service</item>
+    </string-array>
+</resources>
