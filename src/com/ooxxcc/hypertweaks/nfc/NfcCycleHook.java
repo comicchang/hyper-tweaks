@@ -16,6 +16,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -34,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -43,12 +45,12 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * NFC 门禁多卡「场内锁定 + 显式离场切卡」模块（v6.0）：
+ * NFC 门禁多卡「场内锁定 + 显式离场切卡 + 落盘确认」模块（v7.0）：
  * 1. 严格仅限门禁卡（MIFARE / 门禁 IC 卡），自动过滤并拒绝切换公交卡、银行卡、车钥匙等非门禁卡。
- * 2. 接触读卡器期间始终锁定同一张卡不切换，RF_ON 期间不做反射查表、磁盘 I/O 或 SE 干扰，保障工卡稳定读取。
- * 3. 兼容脉冲型读卡器与手部微抖：RF_OFF 后等待连续无场达到离场确认时长（默认 650ms，叠加系统原生 150ms 约 800ms），
- *    期间若再次 RF_ON 则合并为同一次接触不切卡；确认显式拿开后才切到下一张卡，供再次放回时直接读取。
- * 4. 控制通道受 signature 权限保护，RF 通道受系统特权权限保护且带进程级 sender_id + 单调 rf_seq 防重放与冷启动补发。
+ * 2. TSM 侧驻留在常驻守护进程 com.miui.tsmclient:daemon，消除主进程频繁被杀导致的冷启动延迟与漏切。
+ * 3. 实时读取 Settings.Secure("TSM_CARD_ACTIVATE_RECORD") 作为当前激活卡唯一权威真源，杜绝跨进程内存缓存过期。
+ * 4. 切卡后同步轮询确认 SE 落盘生效才震动并结束 SWITCHING 态；配合 NFC 侧 setDiscoveryTech 瞬态屏蔽与
+ *    状态机切卡后置静默窗，彻底杜绝射频重配引起的“刚切完 1 秒又反切回上一张卡”。
  */
 public class NfcCycleHook implements IXposedHookLoadPackage {
 
@@ -56,6 +58,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     public static final String PKG_SELF = "com.ooxxcc.hypertweaks";
     public static final String PKG_NFC = "com.android.nfc";
     public static final String PKG_TSM = "com.miui.tsmclient";
+    public static final String PKG_TSM_DAEMON = "com.miui.tsmclient:daemon";
     public static final String PERM_CONTROL = "com.ooxxcc.hypertweaks.permission.CONTROL";
 
     public static final String ACTION_RF_ON = "com.ooxxcc.hypertweaks.nfc.ACTION_RF_ON";
@@ -71,11 +74,13 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     public static final String EXTRA_SAVE_ACK = "save_ack";
     private static final String EXTRA_RF_SENDER_ID = "rf_sender_id";
     private static final String EXTRA_RF_SEQ = "rf_seq";
+    private static final String EXTRA_POST_DISCOVERY = "post_discovery";
     private static final long COLD_START_RF_ON_RETRY_MS = 250L;
     private static final long COLD_START_RF_OFF_RETRY_MS = 450L;
 
     private static final String ACTION_TSM_WAKE_UP = "com.miui.tsmclient.action.WAKE_UP_DAEMON";
-    private static final String CLS_TSM_MONITOR = "com.miui.tsmclient.service.NfcEventMonitorService";
+    private static final String CLS_TSM_DAEMON = "com.miui.tsmclient.service.DaemonService";
+    private static final String SETTING_ACTIVATE_RECORD = "TSM_CARD_ACTIVATE_RECORD";
 
     private static final String PREF_NAME = "nfc_card_toggle_cfg";
     public static final String KEY_ENABLED = "enabled";
@@ -89,23 +94,30 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
 
     public static final int DEFAULT_REMOVE_CONFIRM_MS = CardRingRouter.DEFAULT_REMOVE_CONFIRM_MS;
     public static final int DEFAULT_COOLDOWN_MS = CardRingRouter.DEFAULT_COOLDOWN_MS;
-    private static final long PENDING_FALLBACK_WINDOW_MS = 2500L;
+    private static final long ACTIVATE_VERIFY_TIMEOUT_MS = 1600L;
+    private static final long ACTIVATE_POLL_INTERVAL_MS = 40L;
+    // InternalDaemonService 写完 TSM_CARD_ACTIVATE_RECORD 后还会补足 MIFARE_ENTRANCE 的 360ms toggle 间隔再调用 setDiscoveryTech(1, tech) 恢复监听（全程约 430ms）
+    private static final long RF_RESUME_SETTLE_FLOOR_MS = 460L;
+    private static final long DISCOVERY_GUARD_MAX_MS = 3000L;
+    private static final long DISCOVERY_POST_WINDOW_MS = 600L;
     private static final String LOG_FILE_NAME = "nfctoggle_events.log";
     private static final int MAX_LOG_LINES = 120;
 
     // com.android.nfc 侧状态
     private static final long sRfSenderId = SystemClock.elapsedRealtimeNanos() ^ (((long) Process.myPid()) << 32);
     private static volatile long sLastFieldOnMs = 0L;
+    private static volatile boolean sDiscoveryGuardActive = false;
+    private static volatile long sDiscoveryGuardDeadlineMs = 0L;
+    private static volatile long sLastDiscoveryResumeMs = 0L;
     private static final AtomicLong sRfSeq = new AtomicLong(0L);
+    private static final AtomicBoolean sBootWakeSent = new AtomicBoolean(false);
     private static PowerManager.WakeLock sNfcWakeLock;
     private static Handler sNfcHandler;
     private static Runnable sPendingRfRetry;
 
-    // com.miui.tsmclient 侧状态（除 sInRfField 供实时复检外，均仅由 sWorkerHandler 单线程读写）
+    // com.miui.tsmclient:daemon 侧状态（除 sInRfField 供实时复检外，均仅由 sWorkerHandler 单线程读写）
     private static volatile boolean sTsmInitialized = false;
     private static volatile long sLastSwitchElapsedMs = 0L;
-    private static volatile String sLastSourceAid = "";
-    private static volatile String sLastTargetAid = "";
     private static volatile boolean sInRfField = false;
     private static Handler sWorkerHandler;
     private static final CardRingRouter.ContactSwitchStateMachine sStateMachine =
@@ -119,8 +131,8 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         if (PKG_NFC.equals(lpparam.packageName)) {
             hookNfcService(lpparam);
-        } else if (PKG_TSM.equals(lpparam.packageName) && PKG_TSM.equals(lpparam.processName)) {
-            hookTsmClient(lpparam);
+        } else if (PKG_TSM.equals(lpparam.packageName) && PKG_TSM_DAEMON.equals(lpparam.processName)) {
+            hookTsmDaemon(lpparam);
         }
     }
 
@@ -173,17 +185,32 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void wakeTsmProcess(Context ctx) {
+    private static void wakeTsmDaemon(Context ctx) {
+        if (ctx == null) return;
+        Intent wake = new Intent(ACTION_TSM_WAKE_UP);
+        wake.setComponent(new ComponentName(PKG_TSM, CLS_TSM_DAEMON));
         try {
-            Intent wake = new Intent(ACTION_TSM_WAKE_UP);
-            wake.setComponent(new ComponentName(PKG_TSM, CLS_TSM_MONITOR));
             ctx.startService(wake);
         } catch (Throwable t) {
-            Log.w(TAG, "[NFC] wakeTsmProcess failed: " + t.getMessage());
+            try {
+                wake.putExtra("key_start_foreground_service", true);
+                ctx.startForegroundService(wake);
+            } catch (Throwable t2) {
+                Log.w(TAG, "[NFC] wakeTsmDaemon failed: " + t2.getMessage());
+            }
         }
     }
 
-    private static void sendRfBroadcast(Context ctx, String action, long seq, long duration, long sentMs, boolean isRetry) {
+    private static void scheduleBootDaemonWake(Context ctx) {
+        if (ctx == null || !sBootWakeSent.compareAndSet(false, true)) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        getNfcHandler().postDelayed(() -> wakeTsmDaemon(appCtx), 1200L);
+    }
+
+    private static void sendRfBroadcast(Context ctx, String action, long seq, long duration,
+            long sentMs, boolean postDiscovery, boolean isRetry) {
         try {
             Intent intent = new Intent(action);
             intent.setPackage(PKG_TSM);
@@ -192,8 +219,10 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
             intent.putExtra(EXTRA_RF_SEQ, seq);
             intent.putExtra("duration_ms", duration);
             intent.putExtra("nfc_sent_ms", sentMs);
+            intent.putExtra(EXTRA_POST_DISCOVERY, postDiscovery);
             ctx.sendBroadcast(intent);
-            Log.i(TAG, "[NFC] sent " + action + " seq=" + seq + " dur=" + duration + "ms retry=" + isRetry);
+            Log.i(TAG, "[NFC] sent " + action + " seq=" + seq + " dur=" + duration
+                    + "ms postDisc=" + postDiscovery + " retry=" + isRetry);
         } catch (Throwable t) {
             Log.e(TAG, "[NFC] send " + action + " failed", t);
         }
@@ -233,6 +262,63 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
             Log.w(TAG, "[NFC] hook onRemoteFieldDeactivated failed", t);
         }
 
+        // 重启 NFC 后主动拉起一次 :daemon 常驻进程，保障设置页与首次刷卡即连
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.nfc.NfcService",
+                    lpparam.classLoader,
+                    "applyRouting",
+                    boolean.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (sBootWakeSent.get()) return;
+                            try {
+                                Context ctx = (Context) XposedHelpers.getObjectField(param.thisObject, "mContext");
+                                scheduleBootDaemonWake(ctx);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+        } catch (Throwable t) {
+            Log.w(TAG, "[NFC] hook applyRouting for boot wake failed", t);
+        }
+
+        // 屏蔽 InternalDaemonService.o4() 执行 setDiscoveryTech(1, 0) -> (1, tech) 期间产生的内部射频抖动
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.nfc.NfcService$MiNfcAdapterService",
+                    lpparam.classLoader,
+                    "setDiscoveryTech",
+                    int.class,
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            int mode = (Integer) param.args[0];
+                            int tech = (Integer) param.args[1];
+                            if ((mode & 1) == 1 && tech == 0) {
+                                sDiscoveryGuardActive = true;
+                                sDiscoveryGuardDeadlineMs = SystemClock.elapsedRealtime() + DISCOVERY_GUARD_MAX_MS;
+                            }
+                        }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            int mode = (Integer) param.args[0];
+                            int tech = (Integer) param.args[1];
+                            if ((mode & 1) == 1 && tech != 0) {
+                                sDiscoveryGuardActive = false;
+                                sDiscoveryGuardDeadlineMs = 0L;
+                                sLastDiscoveryResumeMs = SystemClock.elapsedRealtime();
+                            }
+                        }
+                    });
+            Log.i(TAG, "[NFC] hook installed: MiNfcAdapterService.setDiscoveryTech");
+        } catch (Throwable t) {
+            Log.w(TAG, "[NFC] hook setDiscoveryTech optional failed: " + t.getMessage());
+        }
+
         try {
             XposedHelpers.findAndHookMethod(
                     "com.android.nfc.cardemulation.CardEmulationManager",
@@ -245,24 +331,38 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                             try {
                                 boolean fieldOn = (Boolean) param.args[0];
                                 long now = SystemClock.elapsedRealtime();
+                                Handler nfcHandler = getNfcHandler();
+                                if (sDiscoveryGuardActive && now < sDiscoveryGuardDeadlineMs) {
+                                    sLastFieldOnMs = 0L;
+                                    replacePendingRfRetry(nfcHandler, null, 0L);
+                                    Log.i(TAG, "[NFC] suppress fieldChange(" + fieldOn + ") during setDiscoveryTech");
+                                    return;
+                                }
+                                if (sDiscoveryGuardActive && now >= sDiscoveryGuardDeadlineMs) {
+                                    sDiscoveryGuardActive = false;
+                                    sDiscoveryGuardDeadlineMs = 0L;
+                                }
+
+                                final boolean postDiscovery = sLastDiscoveryResumeMs > 0L
+                                        && (now - sLastDiscoveryResumeMs) < DISCOVERY_POST_WINDOW_MS;
                                 Context ctx = null;
                                 try {
                                     ctx = (Context) XposedHelpers.getObjectField(param.thisObject, "mContext");
                                 } catch (Throwable ignored) {
                                 }
-                                Handler nfcHandler = getNfcHandler();
                                 if (fieldOn) {
                                     sLastFieldOnMs = now;
                                     if (ctx != null) {
                                         final Context appCtx = ctx.getApplicationContext();
                                         final long seq = sRfSeq.incrementAndGet();
                                         acquireNfcWakeLock(appCtx, 2500L);
-                                        wakeTsmProcess(appCtx);
-                                        sendRfBroadcast(appCtx, ACTION_RF_ON, seq, 0L, now, false);
+                                        wakeTsmDaemon(appCtx);
+                                        sendRfBroadcast(appCtx, ACTION_RF_ON, seq, 0L, now, postDiscovery, false);
 
                                         // 冷启动兜底：250ms 后携带同一 rf_seq 幂等补发，热进程按 seq 自动去重。
                                         replacePendingRfRetry(nfcHandler, () -> sendRfBroadcast(
-                                                appCtx, ACTION_RF_ON, seq, 0L, SystemClock.elapsedRealtime(), true),
+                                                appCtx, ACTION_RF_ON, seq, 0L,
+                                                SystemClock.elapsedRealtime(), postDiscovery, true),
                                                 COLD_START_RF_ON_RETRY_MS);
                                     }
                                     return;
@@ -273,12 +373,13 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                                     final Context appCtx = ctx.getApplicationContext();
                                     final long seq = sRfSeq.incrementAndGet();
                                     acquireNfcWakeLock(appCtx, COLD_START_RF_OFF_RETRY_MS + 2000L);
-                                    wakeTsmProcess(appCtx);
-                                    sendRfBroadcast(appCtx, ACTION_RF_OFF, seq, duration, now, false);
+                                    wakeTsmDaemon(appCtx);
+                                    sendRfBroadcast(appCtx, ACTION_RF_OFF, seq, duration, now, postDiscovery, false);
 
-                                    // 离场同样做一次冷启动幂等补发，防止快刷时 TSM 尚未注册完成导致丢离场。
+                                    // 离场同样做一次冷启动幂等补发，防止极端重启时丢失离场事件。
                                     replacePendingRfRetry(nfcHandler, () -> sendRfBroadcast(
-                                            appCtx, ACTION_RF_OFF, seq, duration, SystemClock.elapsedRealtime(), true),
+                                            appCtx, ACTION_RF_OFF, seq, duration,
+                                            SystemClock.elapsedRealtime(), postDiscovery, true),
                                             COLD_START_RF_OFF_RETRY_MS);
                                 } else {
                                     replacePendingRfRetry(nfcHandler, null, 0L);
@@ -296,7 +397,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
         }
     }
 
-    private void hookTsmClient(final XC_LoadPackage.LoadPackageParam lpparam) {
+    private void hookTsmDaemon(final XC_LoadPackage.LoadPackageParam lpparam) {
         try {
             XposedHelpers.findAndHookMethod(
                     "com.miui.tsmclient.App",
@@ -309,16 +410,32 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                             initTsmSide(app, lpparam.classLoader);
                         }
                     });
-            Log.i(TAG, "[TSM] hook installed: com.miui.tsmclient.App.onCreate");
-            XposedBridge.log(TAG + ": [TSM] hook installed");
+            Log.i(TAG, "[TSM] hook installed: App.onCreate in :daemon");
         } catch (Throwable t) {
-            Log.e(TAG, "[TSM] hook failed", t);
+            Log.e(TAG, "[TSM] hook App.onCreate in :daemon failed", t);
             XposedBridge.log(t);
+        }
+
+        // 兜底：若启动路径先进入 DaemonService.onCreate 也能幂等完成注册
+        try {
+            XposedHelpers.findAndHookMethod(
+                    CLS_TSM_DAEMON,
+                    lpparam.classLoader,
+                    "onCreate",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            Context svc = (Context) param.thisObject;
+                            initTsmSide(svc.getApplicationContext(), lpparam.classLoader);
+                        }
+                    });
+        } catch (Throwable t) {
+            Log.w(TAG, "[TSM] hook DaemonService.onCreate fallback failed: " + t.getMessage());
         }
     }
 
     private static synchronized void initTsmSide(final Context appCtx, final ClassLoader cl) {
-        if (sTsmInitialized) {
+        if (sTsmInitialized || appCtx == null) {
             return;
         }
         sTsmInitialized = true;
@@ -342,6 +459,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                 final long rfSeq = intent.getLongExtra(EXTRA_RF_SEQ, -1L);
                 final long durationMs = intent.getLongExtra("duration_ms", -1L);
                 final long nfcSentMs = intent.getLongExtra("nfc_sent_ms", 0L);
+                final boolean postDiscovery = intent.getBooleanExtra(EXTRA_POST_DISCOVERY, false);
                 final long recvMs = SystemClock.elapsedRealtime();
                 final long ipcDelayMs = nfcSentMs > 0L ? Math.max(0L, recvMs - nfcSentMs) : -1L;
 
@@ -358,12 +476,12 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                     sInRfField = false;
                     int confirmMs = CardRingRouter.clampRemoveConfirmMs(
                             getPrefs(appCtx).getInt(KEY_REMOVE_CONFIRM_MS, DEFAULT_REMOVE_CONFIRM_MS));
-                    acquireTsmWakeLock(appCtx, confirmMs + 3000L);
+                    acquireTsmWakeLock(appCtx, confirmMs + ACTIVATE_VERIFY_TIMEOUT_MS + 2500L);
                     sWorkerHandler.post(() -> {
                         if (!sStateMachine.acceptRfSeq(senderId, rfSeq)) {
                             return;
                         }
-                        handleRfOffOnWorker(appCtx, cl, recvMs, durationMs, ipcDelayMs);
+                        handleRfOffOnWorker(appCtx, cl, recvMs, durationMs, ipcDelayMs, postDiscovery);
                     });
                 }
             }
@@ -401,7 +519,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                         handleQueryCards(appCtx, cl, nonce, false);
                     });
                 } else if (ACTION_MANUAL_TOGGLE.equals(action)) {
-                    acquireTsmWakeLock(appCtx, 3000L);
+                    acquireTsmWakeLock(appCtx, ACTIVATE_VERIFY_TIMEOUT_MS + 2500L);
                     sWorkerHandler.post(() -> {
                         cancelPendingRemovalOnWorker();
                         sStateMachine.resetSession();
@@ -413,7 +531,8 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                         }
                         resp.putExtra("message", msg);
                         appCtx.sendBroadcast(resp);
-                        sWorkerHandler.postDelayed(() -> handleQueryCards(appCtx, cl, nonce, false), 800L);
+                        // performToggle 已同步等待落盘确认，短延迟后直接刷新 UI 状态
+                        sWorkerHandler.postDelayed(() -> handleQueryCards(appCtx, cl, nonce, false), 150L);
                     });
                 }
             }
@@ -427,8 +546,9 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
             appCtx.registerReceiver(rfReceiver, rfFilter, permNfcSender, null);
             appCtx.registerReceiver(ctrlReceiver, ctrlFilter, PERM_CONTROL, null);
         }
-        sWorkerHandler.post(() -> appendEventLog(appCtx, "INIT", "receiver_registered v6.0 (hold-until-removed)"));
-        Log.i(TAG, "[TSM] BroadcastReceivers registered in main process (v6.0)");
+        sWorkerHandler.post(() -> appendEventLog(appCtx, "INIT",
+                "daemon_ready v7.0 (verified-switch + bounce-guard)"));
+        Log.i(TAG, "[TSM] BroadcastReceivers registered in :daemon process (v7.0)");
     }
 
     private static SharedPreferences getPrefs(Context ctx) {
@@ -504,11 +624,13 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     /**
      * RF_ON（贴靠读卡器）：
      * 仅做纯内存状态更新，取消任何未到期的离场切卡倒计时，始终锁定当前卡；
-     * 刻意不在此处做反射查卡表、磁盘写日志或 SE 操作，避免干扰正在进行的工卡读取。
+     * 刻意不在此处做反射查卡表、磁盘写日志或 SE 操作，避免干扰正在进行的门禁读卡。
      */
     private static void handleRfOnOnWorker(final long recvMs) {
         CardRingRouter.ContactSwitchStateMachine.OnFieldOnAction action = sStateMachine.onFieldOn(recvMs);
-        if (action == CardRingRouter.ContactSwitchStateMachine.OnFieldOnAction.RESUME_CONTACT_CANCEL_REMOVAL) {
+        if (action == CardRingRouter.ContactSwitchStateMachine.OnFieldOnAction.IGNORED_WHILE_SWITCHING) {
+            Log.i(TAG, "[TSM] RF_ON ignored while SE switch in progress");
+        } else if (action == CardRingRouter.ContactSwitchStateMachine.OnFieldOnAction.RESUME_CONTACT_CANCEL_REMOVAL) {
             cancelPendingRemovalOnWorker();
             Log.i(TAG, "[TSM] RF_ON resumed same contact (pulses=" + sStateMachine.getPulseCount() + "), hold card");
         } else {
@@ -518,11 +640,11 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
 
     /**
      * RF_OFF（移开或脉冲掉场）：
-     * 启动离场确认倒计时（默认 650ms，叠加系统原生 150ms 共约 800ms）；
+     * 启动离场确认倒计时（默认 350ms，叠加系统原生 150ms 共约 500ms）；
      * 期间若再次 RF_ON 会立刻取消倒计时并保持当前卡，只有显式拿开稳定无场才切到下一张。
      */
     private static void handleRfOffOnWorker(final Context ctx, final ClassLoader cl,
-            final long recvMs, final long durationMs, final long ipcDelayMs) {
+            final long recvMs, final long durationMs, final long ipcDelayMs, final boolean postDiscovery) {
         SharedPreferences prefs = getPrefs(ctx);
         if (!prefs.getBoolean(KEY_ENABLED, true)) {
             cancelPendingRemovalOnWorker();
@@ -543,23 +665,24 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
         CardRingRouter.ContactSwitchStateMachine.RemovalSchedule sched =
                 sStateMachine.onFieldOff(recvMs, durationMs, confirmMs);
         if (!sched.shouldSchedule) {
-            Log.d(TAG, "[TSM] ignore stray RF_OFF without active contact (dur=" + durationMs + "ms)");
+            Log.d(TAG, "[TSM] ignore RF_OFF (state=" + sStateMachine.getState() + " dur=" + durationMs + "ms)");
             return;
         }
 
         cancelPendingRemovalOnWorker();
-        acquireTsmWakeLock(ctx, sched.delayMs + 3000L);
+        acquireTsmWakeLock(ctx, sched.delayMs + ACTIVATE_VERIFY_TIMEOUT_MS + 2500L);
         final long token = sched.token;
         Runnable task = () -> {
             sPendingRemovalTask = null;
-            runRemovalConfirmOnWorker(ctx, cl, token, durationMs, ipcDelayMs, sched.delayMs);
+            runRemovalConfirmOnWorker(ctx, cl, token, durationMs, ipcDelayMs, sched.delayMs, postDiscovery);
         };
         sPendingRemovalTask = task;
         sWorkerHandler.postDelayed(task, sched.delayMs);
     }
 
     private static void runRemovalConfirmOnWorker(final Context ctx, final ClassLoader cl,
-            final long token, final long lastPulseDurMs, final long ipcDelayMs, final int confirmMs) {
+            final long token, final long lastPulseDurMs, final long ipcDelayMs,
+            final int confirmMs, final boolean postDiscovery) {
         SharedPreferences prefs = getPrefs(ctx);
         if (!prefs.getBoolean(KEY_ENABLED, true)) {
             sStateMachine.resetSession();
@@ -577,9 +700,15 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
         }
         String meta = "span=" + decision.contactSpanMs + "ms pulses=" + decision.pulseCount
                 + " lastDur=" + lastPulseDurMs + "ms confirm=" + confirmMs
-                + "ms ipc=" + ipcDelayMs + "ms screen=" + isInteractive(ctx);
+                + "ms ipc=" + ipcDelayMs + "ms screen=" + isInteractive(ctx)
+                + (postDiscovery ? " postDisc=1" : "");
         if (decision.outcome == CardRingRouter.ContactSwitchStateMachine.TimeoutOutcome.ABORT_REENTERED) {
             appendEventLog(ctx, "HOLD", "rf_reentered " + meta);
+            return;
+        }
+        if (decision.outcome == CardRingRouter.ContactSwitchStateMachine.TimeoutOutcome.SKIP_POST_SWITCH_BOUNCE) {
+            appendEventLog(ctx, "BOUNCE", "post_switch_settle gap=" + decision.sinceSwitchStartGapMs
+                    + "ms " + meta);
             return;
         }
         if (decision.outcome == CardRingRouter.ContactSwitchStateMachine.TimeoutOutcome.SKIP_COOLDOWN) {
@@ -590,8 +719,9 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     }
 
     private static String performToggle(Context ctx, ClassLoader cl, boolean forceManual, String reason) {
+        boolean enteredSwitching = false;
         try {
-            acquireTsmWakeLock(ctx, 2500L);
+            acquireTsmWakeLock(ctx, ACTIVATE_VERIFY_TIMEOUT_MS + 2500L);
             SharedPreferences prefs = getPrefs(ctx);
             List<String> configuredRing = loadConfiguredRing(prefs);
             Map<String, Object> doorCards = getDoorAccessCardMap(ctx, cl);
@@ -609,16 +739,14 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                 return "冷却中，跳过";
             }
 
-            String activeAid = getCurrentActiveAid(ctx, cl);
+            String beforeRaw = readRawActivateRecord(ctx);
+            String activeAid = CardRingRouter.parseActivateRecordAid(beforeRaw);
+            long beforeTs = CardRingRouter.parseActivateRecordTimestamp(beforeRaw);
+            if (TextUtils.isEmpty(activeAid)) {
+                activeAid = getCurrentActiveAidFallback(ctx, cl);
+            }
             String defaultAid = getCurrentDefaultAid(ctx, cl);
             String curAid = !TextUtils.isEmpty(activeAid) ? activeAid : defaultAid;
-            boolean usedPendingFallback = false;
-            if (!forceManual && sinceLast >= 0L && sinceLast < PENDING_FALLBACK_WINDOW_MS
-                    && !TextUtils.isEmpty(sLastTargetAid)
-                    && TextUtils.equals(curAid, sLastSourceAid)) {
-                curAid = sLastTargetAid;
-                usedPendingFallback = true;
-            }
 
             String targetAid = CardRingRouter.resolveNext(validRing, curAid, forceManual);
             if (targetAid == null) {
@@ -639,8 +767,36 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
             }
 
             String targetName = safeCardName(targetCard, targetAid);
-            // 先调用 DaemonService 激活，成功后再持久化默认卡，避免激活异常留下不一致状态
+            sStateMachine.beginSwitch();
+            enteredSwitching = true;
+
+            long switchStartMs = SystemClock.elapsedRealtime();
             activateCardViaDaemon(ctx, cl, targetCard);
+            boolean verified = awaitActivateRecord(ctx, targetAid, activeAid, beforeTs, ACTIVATE_VERIFY_TIMEOUT_MS);
+            if (verified) {
+                long remainRfResumeMs = (switchStartMs + RF_RESUME_SETTLE_FLOOR_MS) - SystemClock.elapsedRealtime();
+                if (remainRfResumeMs > 0L) {
+                    try {
+                        Thread.sleep(remainRfResumeMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            long doneMs = SystemClock.elapsedRealtime();
+            long actCostMs = doneMs - switchStartMs;
+
+            if (!verified) {
+                String actualAid = getCurrentActiveAid(ctx, cl);
+                sStateMachine.finishSwitch(doneMs, false, sInRfField);
+                enteredSwitching = false;
+                appendEventLog(ctx, "FAIL", shortAid(curAid) + "->" + shortAid(targetAid)
+                        + " actual=" + shortAid(actualAid) + " wait=" + actCostMs + "ms " + reason);
+                Log.w(TAG, "[TSM] activate not confirmed: target=" + shortAid(targetAid)
+                        + " actual=" + shortAid(actualAid) + " wait=" + actCostMs + "ms");
+                return "切卡未确认生效（当前仍为 " + shortAid(actualAid) + "）";
+            }
+
             if (!TextUtils.isEmpty(defaultAid) && !defaultAid.contains("none")) {
                 try {
                     saveDefaultRfCard(ctx, cl, targetCard);
@@ -649,24 +805,54 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                 }
             }
 
-            long switchedAt = SystemClock.elapsedRealtime();
-            sLastSourceAid = curAid;
-            sLastTargetAid = targetAid;
-            sLastSwitchElapsedMs = switchedAt;
-            sStateMachine.markSwitchCommitted(switchedAt);
+            sLastSwitchElapsedMs = doneMs;
+            sStateMachine.finishSwitch(doneMs, true, sInRfField);
+            enteredSwitching = false;
+
             if (prefs.getBoolean(KEY_VIBRATE, true)) {
                 vibrateTick(ctx, 40L);
             }
             int nextPos = validRing.indexOf(targetAid) + 1;
-            String msg = "已切换至 #" + nextPos + "/" + validRing.size() + " " + targetName;
+            String msg = "已切换至 #" + nextPos + "/" + validRing.size() + " " + targetName + " (" + actCostMs + "ms)";
             appendEventLog(ctx, "CYCLE", shortAid(curAid) + "->" + shortAid(targetAid) + "(" + targetName + " #"
-                    + nextPos + "/" + validRing.size() + ")" + (usedPendingFallback ? " [pending]" : "") + " " + reason);
+                    + nextPos + "/" + validRing.size() + ") act=" + actCostMs + "ms " + reason);
             Log.i(TAG, "[TSM] " + msg);
             return msg;
         } catch (Throwable t) {
+            if (enteredSwitching) {
+                sStateMachine.finishSwitch(SystemClock.elapsedRealtime(), false, sInRfField);
+            }
             Log.e(TAG, "[TSM] performToggle error", t);
             appendEventLog(ctx, "ERR", String.valueOf(t.getMessage()));
             return "切换异常: " + t.getMessage();
+        }
+    }
+
+    /**
+     * 轮询 Settings.Secure("TSM_CARD_ACTIVATE_RECORD") 直到确认目标卡已在 SE 激活落盘或超时。
+     * 运行在独立的 HyperNfcCycleWorker 线程，不会阻塞主线程与 DaemonService 处理线程。
+     */
+    private static boolean awaitActivateRecord(Context ctx, String targetAid, String beforeAid,
+            long beforeTs, long timeoutMs) {
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        boolean sameAidTarget = TextUtils.equals(targetAid, beforeAid);
+        while (true) {
+            String raw = readRawActivateRecord(ctx);
+            String nowAid = CardRingRouter.parseActivateRecordAid(raw);
+            long nowTs = CardRingRouter.parseActivateRecordTimestamp(raw);
+            if (TextUtils.equals(targetAid, nowAid) && (!sameAidTarget || nowTs > beforeTs)) {
+                return true;
+            }
+            long remain = deadline - SystemClock.elapsedRealtime();
+            if (remain <= 0L) {
+                return false;
+            }
+            try {
+                Thread.sleep(Math.min(ACTIVATE_POLL_INTERVAL_MS, remain));
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 
@@ -820,7 +1006,25 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
         return (List<?>) m.invoke(cim, new Object[]{null});
     }
 
+    private static String readRawActivateRecord(Context ctx) {
+        try {
+            String raw = Settings.Secure.getString(ctx.getContentResolver(), SETTING_ACTIVATE_RECORD);
+            return raw != null ? raw : "";
+        } catch (Throwable t) {
+            Log.w(TAG, "[TSM] readRawActivateRecord failed", t);
+            return "";
+        }
+    }
+
     private static String getCurrentActiveAid(Context ctx, ClassLoader cl) {
+        String aid = CardRingRouter.parseActivateRecordAid(readRawActivateRecord(ctx));
+        if (!TextUtils.isEmpty(aid)) {
+            return aid;
+        }
+        return getCurrentActiveAidFallback(ctx, cl);
+    }
+
+    private static String getCurrentActiveAidFallback(Context ctx, ClassLoader cl) {
         try {
             Class<?> recCls = XposedHelpers.findClass("com.miui.tsmclient.service.InternalDaemonService$a", cl);
             Method f = recCls.getMethod("f", Context.class);
@@ -830,7 +1034,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
                 if (!TextUtils.isEmpty(aid)) return aid;
             }
         } catch (Throwable t) {
-            Log.w(TAG, "[TSM] getCurrentActiveAid fallback", t);
+            Log.w(TAG, "[TSM] getCurrentActiveAidFallback failed", t);
         }
         return "";
     }
@@ -858,7 +1062,7 @@ public class NfcCycleHook implements IXposedHookLoadPackage {
     }
 
     private static void activateCardViaDaemon(Context ctx, ClassLoader cl, Object cardInfo) throws Exception {
-        Class<?> daemonCls = XposedHelpers.findClass("com.miui.tsmclient.service.DaemonService", cl);
+        Class<?> daemonCls = XposedHelpers.findClass(CLS_TSM_DAEMON, cl);
         Class<?> cardCls = XposedHelpers.findClass("com.miui.tsmclient.entity.CardInfo", cl);
         Method d = daemonCls.getMethod("d", Context.class, cardCls);
         d.invoke(null, ctx, cardInfo);

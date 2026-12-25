@@ -112,7 +112,7 @@ public final class NfcTabController implements MainActivity.TabController {
                 11.5f, ui.muted, false);
         statusCard.addView(mStatusSubView, ui.lpMatchWrap(0, 8));
         TextView guide = ui.text(
-                "仅限门禁卡：贴靠读卡器期间锁定当前卡，显式拿开约 0.8 秒轻震后切到下一张；公交卡/银行卡/车钥匙自动排除。",
+                "仅限门禁卡：贴靠读卡器期间锁定当前卡，显式拿开约 0.5 秒并在 SE 切卡落盘后轻震提示，震后放回即可刷下一张；公交卡/银行卡/车钥匙自动排除。",
                 11f, ui.muted, false);
         guide.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
         guide.setBackground(ui.chamfer(ui.surface, ui.border, 4));
@@ -152,7 +152,7 @@ public final class NfcTabController implements MainActivity.TabController {
 
         LinearLayout timeRow = new LinearLayout(act);
         timeRow.setOrientation(LinearLayout.HORIZONTAL);
-        mRemoveConfirmInput = addNumField(timeRow, "离场确认 (ms，默认 650)",
+        mRemoveConfirmInput = addNumField(timeRow, "离场确认 (ms，默认 350)",
                 String.valueOf(NfcCycleHook.DEFAULT_REMOVE_CONFIRM_MS), true);
         mCooldownInput = addNumField(timeRow, "切卡冷却 (ms，默认 900)",
                 String.valueOf(NfcCycleHook.DEFAULT_COOLDOWN_MS), false);
@@ -243,7 +243,7 @@ public final class NfcTabController implements MainActivity.TabController {
     @Override
     public void afterRestart() {
         if (mConnBadge != null) {
-            mConnBadge.postDelayed(this::queryCards, 1500L);
+            mConnBadge.postDelayed(this::queryCards, 2200L);
         }
     }
 
