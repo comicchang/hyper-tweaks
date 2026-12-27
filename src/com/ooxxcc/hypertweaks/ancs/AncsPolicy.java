@@ -52,10 +52,18 @@ public final class AncsPolicy {
     public static final int ANCS_FLAG_PRE_EXISTING = 4;
 
     private static final String TARGET_MILINK = "com.milink.service";
+    /** 小米 ANCS 同步通知在本机落盘的专属通知渠道与 extras 标记（用于零死角阻断 iOS → 小米 → iOS 回环）。 */
+    public static final String ANCS_NOTIFICATION_CHANNEL_ID = "ancs_channel";
+    public static final String EXTRA_HYPEROS_CATEGORY = "hyperOs.category";
+    public static final String EXTRA_HYPEROS_CATEGORY_MSG = "hyperOs_msg";
+    public static final String EXTRA_HYPEROS_PACKAGE_NAME = "hyperOs.packageName";
+
     private static final String[] LOOPBACK_ANDROID_PKGS = {
             TARGET_MILINK,
             "com.xiaomi.mi_connect_service",
-            "com.xiaomi.mirror"
+            "com.xiaomi.mirror",
+            "android",
+            "com.android.systemui"
     };
     /** iOS 侧小米互联服务及衍生包名前缀：用于阻断 小米 → iPhone → ANCS 回环回本机。 */
     private static final String[] LOOPBACK_IOS_BUNDLE_PREFIXES = {
@@ -304,6 +312,23 @@ public final class AncsPolicy {
             }
         }
         return false;
+    }
+
+    /**
+     * 基于包名、通知渠道与 HyperOS 跨端 extras 标记综合判定出站通知是否属于回环通知（阻断 iOS → 小米 → iOS/其他设备）。
+     */
+    public static boolean isLoopbackNotification(
+            String pkg,
+            String selfPkg,
+            String channelId,
+            boolean hasHyperOsMarker) {
+        if (hasHyperOsMarker) {
+            return true;
+        }
+        if (channelId != null && ANCS_NOTIFICATION_CHANNEL_ID.equalsIgnoreCase(channelId.trim())) {
+            return true;
+        }
+        return isLoopbackPackage(pkg, selfPkg);
     }
 
     /** 判断 iOS Bundle ID 是否属于小米互联服务自身（含扩展后缀），防止出站通知经 ANCS 回环同步回小米手机。 */

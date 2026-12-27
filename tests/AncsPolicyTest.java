@@ -51,8 +51,14 @@ public final class AncsPolicyTest {
         check(AncsPolicy.isLoopbackPackage("com.milink.service", "com.ooxxcc.hypertweaks"), "milink loopback blocked");
         check(AncsPolicy.isLoopbackPackage("com.xiaomi.mirror", "com.ooxxcc.hypertweaks"), "mirror loopback blocked");
         check(AncsPolicy.isLoopbackPackage("com.xiaomi.mi_connect_service", "com.ooxxcc.hypertweaks"), "mi_connect loopback blocked");
+        check(AncsPolicy.isLoopbackPackage("android", "com.ooxxcc.hypertweaks"), "android system noise blocked");
+        check(AncsPolicy.isLoopbackPackage("com.android.systemui", "com.ooxxcc.hypertweaks"), "systemui noise blocked");
         check(AncsPolicy.isLoopbackPackage("com.ooxxcc.hypertweaks", "com.ooxxcc.hypertweaks"), "self loopback blocked");
         check(!AncsPolicy.isLoopbackPackage("com.tencent.mm", "com.ooxxcc.hypertweaks"), "normal app allowed");
+
+        check(AncsPolicy.isLoopbackNotification("com.other.pkg", "com.ooxxcc.hypertweaks", "ancs_channel", false), "ancs_channel loopback blocked regardless of pkg");
+        check(AncsPolicy.isLoopbackNotification("com.other.pkg", "com.ooxxcc.hypertweaks", "default", true), "hyperOs extras marker loopback blocked");
+        check(!AncsPolicy.isLoopbackNotification("com.tencent.mm", "com.ooxxcc.hypertweaks", "msg_channel", false), "normal notification passes loopback check");
 
         check(AncsPolicy.isLoopbackIosBundle("com.xiaomi.hyperConnect"), "iOS HyperConnect loopback blocked");
         check(AncsPolicy.isLoopbackIosBundle("COM.XIAOMI.HYPERCONNECT.NotificationService"), "iOS HyperConnect extension loopback blocked");

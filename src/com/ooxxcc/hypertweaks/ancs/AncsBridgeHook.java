@@ -1,6 +1,7 @@
 package com.ooxxcc.hypertweaks.ancs;
 
 import android.app.KeyguardManager;
+import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -12,6 +13,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.Bundle;
 import android.os.PowerManager;
 import android.service.notification.StatusBarNotification;
 
@@ -140,6 +142,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
             if (hookLocalIcons(cl)) installed++;
         }
         if (isOutgoing) {
+            if (hookOutgoingValid(cl)) installed++;
             if (hookOutgoingDeviceGate(cl)) installed++;
         }
         XposedBridge.log(TAG + "loaded in " + proc + " (hooks=" + installed + ")");
@@ -366,6 +369,53 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
         }
     }
 
+    /** 出站源头拦截：在遍历目标设备前直接截断 ANCS 入站回弹通知（按包名 + ancs_channel + hyperOs extras 三重指纹）。 */
+    private boolean hookOutgoingValid(ClassLoader cl) {
+        try {
+            XposedHelpers.findAndHookMethod(CLS_OUT_HANDLER, cl, "isNotificationValid",
+                    StatusBarNotification.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            Config cfg = readConfig();
+                            if (!cfg.master) {
+                                return;
+                            }
+                            StatusBarNotification sbn = (StatusBarNotification) param.args[0];
+                            if (sbn != null && isLoopbackSbn(sbn)) {
+                                param.setResult(Boolean.FALSE);
+                            }
+                        }
+                    });
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hookOutgoingValid failed: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean isLoopbackSbn(StatusBarNotification sbn) {
+        if (sbn == null) {
+            return true;
+        }
+        String pkg = sbn.getPackageName();
+        String channelId = "";
+        boolean hasHyperOsMarker = false;
+        Notification notif = sbn.getNotification();
+        if (notif != null) {
+            try {
+                channelId = notif.getChannelId();
+            } catch (Throwable ignored) {
+            }
+            Bundle extras = notif.extras;
+            if (extras != null) {
+                hasHyperOsMarker = extras.containsKey(AncsPolicy.EXTRA_HYPEROS_PACKAGE_NAME)
+                        || AncsPolicy.EXTRA_HYPEROS_CATEGORY_MSG.equals(
+                                extras.getString(AncsPolicy.EXTRA_HYPEROS_CATEGORY));
+            }
+        }
+        return AncsPolicy.isLoopbackNotification(pkg, MainHook.PKG_SELF, channelId, hasHyperOsMarker);
+    }
+
     private boolean hookOutgoingDeviceGate(ClassLoader cl) {
         try {
             Class<?> subCls = XposedHelpers.findClass(CLS_DEVICE_SUB, cl);
@@ -383,7 +433,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                 if (sbn == null || sub == null) {
                                     return;
                                 }
-                                if (AncsPolicy.isLoopbackPackage(sbn.getPackageName(), MainHook.PKG_SELF)) {
+                                if (isLoopbackSbn(sbn)) {
                                     param.setResult(Boolean.FALSE);
                                     return;
                                 }
