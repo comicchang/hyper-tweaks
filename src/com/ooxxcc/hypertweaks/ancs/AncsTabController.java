@@ -90,7 +90,7 @@ public final class AncsTabController implements MainActivity.TabController {
         swUnlockIn = new Switch(act);
         inCard.addView(ui.switchRow("ALL", ui.green,
                 "解锁全部 iOS 应用通知",
-                "放开仅限电话/短信/微信/QQ 的限制，同时尊重系统内该 iPhone 的总同步开关", swUnlockIn));
+                "放开仅限电话/短信/微信/QQ 的限制，自动屏蔽小米互联服务回环通知并尊重该 iPhone 的总同步开关", swUnlockIn));
         inCard.addView(ui.divider());
 
         swSuppressStale = new Switch(act);
@@ -140,7 +140,7 @@ public final class AncsTabController implements MainActivity.TabController {
         etStaleSeconds.setBackground(ui.chamfer(ui.surface, ui.border, 4));
         cfgCard.addView(etStaleSeconds, ui.lpMatchWrap(0, 12));
 
-        cfgCard.addView(ui.text("屏蔽的 iOS Bundle ID（逗号或换行分隔）", 12f, ui.text, true),
+        cfgCard.addView(ui.text("额外屏蔽的 iOS Bundle ID（逗号或换行分隔，已内置防回环屏蔽小米互联服务）", 12f, ui.text, true),
                 ui.lpMatchWrap(0, 4));
         etBlockedBundles = new EditText(act);
         etBlockedBundles.setHint("例如：com.apple.mobilecal, com.apple.reminders");

@@ -49,8 +49,21 @@ public final class AncsPolicyTest {
         check(guard.size() == 16, "LRU bound respected");
 
         check(AncsPolicy.isLoopbackPackage("com.milink.service", "com.ooxxcc.hypertweaks"), "milink loopback blocked");
+        check(AncsPolicy.isLoopbackPackage("com.xiaomi.mirror", "com.ooxxcc.hypertweaks"), "mirror loopback blocked");
+        check(AncsPolicy.isLoopbackPackage("com.xiaomi.mi_connect_service", "com.ooxxcc.hypertweaks"), "mi_connect loopback blocked");
         check(AncsPolicy.isLoopbackPackage("com.ooxxcc.hypertweaks", "com.ooxxcc.hypertweaks"), "self loopback blocked");
         check(!AncsPolicy.isLoopbackPackage("com.tencent.mm", "com.ooxxcc.hypertweaks"), "normal app allowed");
+
+        check(AncsPolicy.isLoopbackIosBundle("com.xiaomi.hyperConnect"), "iOS HyperConnect loopback blocked");
+        check(AncsPolicy.isLoopbackIosBundle("COM.XIAOMI.HYPERCONNECT.NotificationService"), "iOS HyperConnect extension loopback blocked");
+        check(AncsPolicy.isLoopbackIosBundle("com.xiaomi.interconnectivity"), "iOS Interconnectivity loopback blocked");
+        check(AncsPolicy.isLoopbackIosBundle("com.xiaomi.milink"), "iOS MiLink loopback blocked");
+        check(AncsPolicy.isLoopbackIosBundle("com.mi.hyperconnect"), "iOS mi.hyperconnect loopback blocked");
+        check(!AncsPolicy.isLoopbackIosBundle("com.xiaomi.smarthome"), "normal Mi Home iOS app allowed");
+        check(!AncsPolicy.isLoopbackIosBundle("com.xiaomi.mico"), "normal XiaoAi iOS app allowed");
+        check(!AncsPolicy.isLoopbackIosBundle("com.xiaomi.hm.health"), "normal Mi Fitness iOS app allowed");
+        check(!AncsPolicy.isLoopbackIosBundle("com.tencent.xin"), "normal WeChat iOS app allowed");
+
         check(AncsPolicy.isIphoneTarget(11, "Phone"), "deviceType 11 recognized as iPhone");
         check(AncsPolicy.isIphoneTarget(0, "iPhone 16 Pro"), "name containing iPhone recognized");
         check(!AncsPolicy.isIphoneTarget(1, "Generic Android Phone"), "non-iPhone rejected");
@@ -58,6 +71,9 @@ public final class AncsPolicyTest {
         Set<String> blocked = AncsPolicy.parseBlockedBundles("com.apple.mobilecal,\n com.apple.reminders");
         check(AncsPolicy.isBundleBlocked("COM.APPLE.MOBILECAL", blocked), "case-insensitive blocklist match");
         check(!AncsPolicy.isBundleBlocked("com.tencent.xin", blocked), "unblocked bundle passes");
+        check(AncsPolicy.shouldBlockIncomingBundle("com.xiaomi.hyperConnect", blocked), "unified block catches loopback bundle");
+        check(AncsPolicy.shouldBlockIncomingBundle("com.apple.mobilecal", blocked), "unified block catches user blocklist");
+        check(!AncsPolicy.shouldBlockIncomingBundle("com.tencent.xin", blocked), "unified block allows normal bundle");
 
         check(AncsPolicy.hasXiaomiNativeAppleIcon("com.apple.MobileSMS"), "native Xiaomi Apple icon detected");
         check(!AncsPolicy.hasXiaomiNativeAppleIcon("com.alipay.iphoneclient"), "third-party iOS app uses local mapper");

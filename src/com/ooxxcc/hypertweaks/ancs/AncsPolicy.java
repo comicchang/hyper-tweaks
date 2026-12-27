@@ -44,6 +44,21 @@ public final class AncsPolicy {
     public static final int ANCS_FLAG_PRE_EXISTING = 4;
 
     private static final String TARGET_MILINK = "com.milink.service";
+    private static final String[] LOOPBACK_ANDROID_PKGS = {
+            TARGET_MILINK,
+            "com.xiaomi.mi_connect_service",
+            "com.xiaomi.mirror"
+    };
+    /** iOS 侧小米互联服务及衍生包名前缀：用于阻断 小米 → iPhone → ANCS 回环回本机。 */
+    private static final String[] LOOPBACK_IOS_BUNDLE_PREFIXES = {
+            "com.xiaomi.hyperconnect",
+            "com.xiaomi.interconnectivity",
+            "com.xiaomi.interconnect",
+            "com.xiaomi.milink",
+            "com.xiaomi.miplay",
+            "com.mi.hyperconnect",
+            "com.mi.interconnectivity"
+    };
 
     /** Xiaomi already ships crisp built-in Apple icons for these four bundles. */
     private static final Set<String> XIAOMI_NATIVE_APPLE_ICONS;
@@ -197,7 +212,37 @@ public final class AncsPolicy {
         if (pkg == null || pkg.isEmpty()) {
             return true;
         }
-        return TARGET_MILINK.equals(pkg) || (selfPkg != null && selfPkg.equals(pkg));
+        if (selfPkg != null && selfPkg.equals(pkg)) {
+            return true;
+        }
+        for (String loopbackPkg : LOOPBACK_ANDROID_PKGS) {
+            if (loopbackPkg.equals(pkg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 判断 iOS Bundle ID 是否属于小米互联服务自身（含扩展后缀），防止出站通知经 ANCS 回环同步回小米手机。 */
+    public static boolean isLoopbackIosBundle(String appIdentifier) {
+        if (appIdentifier == null) {
+            return false;
+        }
+        String norm = appIdentifier.trim().toLowerCase(Locale.US);
+        if (norm.isEmpty()) {
+            return false;
+        }
+        for (String prefix : LOOPBACK_IOS_BUNDLE_PREFIXES) {
+            if (norm.equals(prefix) || norm.startsWith(prefix + ".")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 入站统一过滤：内置拦截小米互联服务回环包，以及用户自定义屏蔽的 iOS Bundle ID。 */
+    public static boolean shouldBlockIncomingBundle(String appIdentifier, Set<String> blocked) {
+        return isLoopbackIosBundle(appIdentifier) || isBundleBlocked(appIdentifier, blocked);
     }
 
     public static Set<String> parseBlockedBundles(String raw) {

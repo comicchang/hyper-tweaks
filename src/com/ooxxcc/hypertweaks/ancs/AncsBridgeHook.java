@@ -204,10 +204,16 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Config cfg = readConfig();
-                            if (!cfg.master || !cfg.unlockIncoming) {
+                            if (!cfg.master) {
                                 return;
                             }
-                            if (Boolean.TRUE.equals(param.getResult())) {
+                            String appId = param.args.length > 1 && param.args[1] instanceof String
+                                    ? (String) param.args[1] : "";
+                            if (AncsPolicy.shouldBlockIncomingBundle(appId, cfg.blockedBundles)) {
+                                param.setResult(Boolean.FALSE);
+                                return;
+                            }
+                            if (!cfg.unlockIncoming || Boolean.TRUE.equals(param.getResult())) {
                                 return;
                             }
                             try {
@@ -251,7 +257,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                 if (appId.isEmpty()) {
                                     return;
                                 }
-                                if (AncsPolicy.isBundleBlocked(appId, cfg.blockedBundles)) {
+                                if (AncsPolicy.shouldBlockIncomingBundle(appId, cfg.blockedBundles)) {
                                     param.setResult(null);
                                     return;
                                 }
@@ -344,10 +350,7 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             Config cfg = readConfig();
-                            if (!cfg.master || !cfg.unlockOutgoing) {
-                                return;
-                            }
-                            if (Boolean.TRUE.equals(param.getResult())) {
+                            if (!cfg.master) {
                                 return;
                             }
                             try {
@@ -357,6 +360,10 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                     return;
                                 }
                                 if (AncsPolicy.isLoopbackPackage(sbn.getPackageName(), MainHook.PKG_SELF)) {
+                                    param.setResult(Boolean.FALSE);
+                                    return;
+                                }
+                                if (!cfg.unlockOutgoing || Boolean.TRUE.equals(param.getResult())) {
                                     return;
                                 }
                                 if (invokeIntWithFallback(sub, 0, "getDeviceSwitch", "deviceSwitch", "mDeviceSwitch") != 1) {
