@@ -34,6 +34,8 @@ public class DefaultAllowProvider extends ContentProvider {
     private static final String CONFIG_PREFS = "carwith_config";
     private static final String KEY_MASTER_ENABLED = "master_enabled";
     private static final String KEY_ENABLED_APPS = "enabled_apps";
+    private static final String KEY_FILTER_MODE = AppFilterPolicy.KEY_FILTER_MODE;
+    private static final String KEY_BLOCKED_APPS = AppFilterPolicy.KEY_BLOCKED_APPS;
     private static final int MAX_SNAPSHOT_PACKAGES = 512;
 
     @Override
@@ -103,6 +105,18 @@ public class DefaultAllowProvider extends ContentProvider {
                 }
             }
             out.putStringArrayList("enabled", apps);
+            out.putString("filter_mode", AppFilterPolicy.normalizeFilterMode(
+                    prefs.getString(KEY_FILTER_MODE, AppFilterPolicy.MODE_WHITELIST)));
+            Set<String> blocked = prefs.getStringSet(KEY_BLOCKED_APPS, null);
+            ArrayList<String> blockedList = new ArrayList<>();
+            if (blocked != null) {
+                for (String pkg : blocked) {
+                    if (pkg != null && !pkg.isEmpty()) {
+                        blockedList.add(pkg);
+                    }
+                }
+            }
+            out.putStringArrayList("blocked", blockedList);
         } catch (Throwable ignored) {
         }
         return out;

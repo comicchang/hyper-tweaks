@@ -58,7 +58,25 @@ public final class AppFilterPolicyTest {
         check(idA2 >= AppFilterPolicy.SYNTHETIC_APP_ID_BASE && idB2 >= AppFilterPolicy.SYNTHETIC_APP_ID_BASE,
                 "IDs must be >= base");
 
-        // 4. 包名校验
+        // 4. 黑白名单模式切换与统一判定
+        check(AppFilterPolicy.normalizeFilterMode("BLACKLIST").equals(AppFilterPolicy.MODE_BLACKLIST), "normalize blacklist");
+        check(AppFilterPolicy.normalizeFilterMode("other").equals(AppFilterPolicy.MODE_WHITELIST), "unknown defaults to whitelist");
+        Set<String> blocked = AppFilterPolicy.decodeBlockedApps(new HashSet<>(Arrays.asList("com.game.heavy", AppFilterPolicy.NONE_SENTINEL)));
+        check(blocked.size() == 1 && blocked.contains("com.game.heavy"), "decodeBlockedApps strips sentinel");
+        check(AppFilterPolicy.shouldAllowSyntheticApp("com.new.app", "新应用", AppFilterPolicy.MODE_BLACKLIST, Collections.<String>emptySet(), blocked),
+                "blacklist mode allows newly installed app");
+        check(!AppFilterPolicy.shouldAllowSyntheticApp("com.game.heavy", "大型游戏", AppFilterPolicy.MODE_BLACKLIST, null, blocked),
+                "blacklist mode blocks listed app");
+        check(!AppFilterPolicy.shouldAllowSyntheticApp("com.eg.android.AlipayGphone", "支付宝", AppFilterPolicy.MODE_BLACKLIST, null, Collections.<String>emptySet()),
+                "blacklist mode still blocks finance app");
+        check(AppFilterPolicy.shouldAllowSyntheticApp("com.a.one", "App One", AppFilterPolicy.MODE_WHITELIST, decodedPartial, blocked),
+                "whitelist mode allows listed app");
+        check(!AppFilterPolicy.shouldAllowSyntheticApp("com.new.app", "新应用", AppFilterPolicy.MODE_WHITELIST, decodedPartial, Collections.<String>emptySet()),
+                "whitelist mode rejects unlisted app");
+        check(AppFilterPolicy.shouldAllowSyntheticApp("com.new.app", "新应用", AppFilterPolicy.MODE_WHITELIST, null, blocked),
+                "whitelist unrestricted (null) allows non-finance app");
+
+        // 5. 包名校验
         check(AppFilterPolicy.isValidPackageName("com.miui.carlink"), "valid pkg");
         check(!AppFilterPolicy.isValidPackageName(""), "empty pkg");
         check(!AppFilterPolicy.isValidPackageName("nodot"), "no dot pkg");

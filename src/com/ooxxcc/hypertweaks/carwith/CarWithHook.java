@@ -59,6 +59,8 @@ public class CarWithHook implements IXposedHookLoadPackage {
     private static final String CONFIG_FILE = "carwith_config";
     private static final String KEY_MASTER_ENABLED = "master_enabled";
     private static final String KEY_ENABLED_APPS = "enabled_apps";
+    private static final String KEY_FILTER_MODE = AppFilterPolicy.KEY_FILTER_MODE;
+    private static final String KEY_BLOCKED_APPS = AppFilterPolicy.KEY_BLOCKED_APPS;
 
     private static final String SNAPSHOT_AUTHORITY = DefaultAllowProvider.AUTHORITY;
     private static final String SNAPSHOT_METHOD = "set_default_allow";
@@ -112,15 +114,22 @@ public class CarWithHook implements IXposedHookLoadPackage {
 
     private static final class Config {
         final boolean masterEnabled;
-        /** null = 不限制（除金融应用外全部允许）；空集 = 全部取消；非空集 = 指定包名。 */
+        final String filterMode;
+        /** 白名单模式：null = 全选；空集 = 全清；非空集 = 指定允许包名。 */
         final Set<String> enabledApps;
+        /** 黑名单模式：空集 = 全部放行；非空集 = 指定屏蔽包名。 */
+        final Set<String> blockedApps;
         final int signatureHash;
 
-        Config(boolean masterEnabled, Set<String> enabledApps) {
+        Config(boolean masterEnabled, String filterMode, Set<String> enabledApps, Set<String> blockedApps) {
             this.masterEnabled = masterEnabled;
+            this.filterMode = AppFilterPolicy.normalizeFilterMode(filterMode);
             this.enabledApps = enabledApps;
+            this.blockedApps = blockedApps == null ? Collections.<String>emptySet() : blockedApps;
             int h = masterEnabled ? 1 : 0;
+            h = 31 * h + this.filterMode.hashCode();
             h = 31 * h + (enabledApps == null ? -1 : enabledApps.hashCode());
+            h = 31 * h + this.blockedApps.hashCode();
             this.signatureHash = h;
         }
     }
@@ -466,7 +475,7 @@ public class CarWithHook implements IXposedHookLoadPackage {
                     && now - sSyntheticSpecsAt < SYNTHETIC_TTL_MS) {
                 return sSyntheticSpecs;
             }
-            List<SyntheticSpec> built = buildSyntheticSpecs(ctx, config.enabledApps);
+            List<SyntheticSpec> built = buildSyntheticSpecs(ctx, config);
             // 即便结果为空（例如“全部取消”），也必须发布并刷新时间戳，防止旧缓存残留
             sSyntheticSpecs = built;
             sSyntheticConfigVersion = config.signatureHash;
@@ -480,8 +489,9 @@ public class CarWithHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static List<SyntheticSpec> buildSyntheticSpecs(Context ctx, Set<String> enabledApps) {
-        if (enabledApps != null && enabledApps.isEmpty()) {
+    private static List<SyntheticSpec> buildSyntheticSpecs(Context ctx, Config config) {
+        if (!AppFilterPolicy.isBlacklistMode(config.filterMode)
+                && config.enabledApps != null && config.enabledApps.isEmpty()) {
             return Collections.emptyList();
         }
         List<SyntheticSpec> specs = new ArrayList<>();
@@ -505,12 +515,9 @@ public class CarWithHook implements IXposedHookLoadPackage {
             Set<Integer> usedIds = new HashSet<>();
             for (String pkg : launcherPackages(pm)) {
                 try {
-                    if (enabledApps != null && !enabledApps.contains(pkg)) {
-                        continue;
-                    }
                     String label = labelCache.containsKey(pkg) ? labelCache.get(pkg) : appName(pm, pkg);
-                    // 与 UI 共享金融类应用过滤：默认或全选模式下银行/支付类应用同样严禁合成投屏
-                    if (AppFilterPolicy.isFinanceApp(pkg, label)) {
+                    if (!AppFilterPolicy.shouldAllowSyntheticApp(
+                            pkg, label, config.filterMode, config.enabledApps, config.blockedApps)) {
                         continue;
                     }
                     int appId = AppFilterPolicy.allocateStableAppId(pkg, usedIds);
@@ -551,7 +558,8 @@ public class CarWithHook implements IXposedHookLoadPackage {
             if (cached != null) {
                 return cached;
             }
-            return new Config(false, Collections.emptySet());
+            return new Config(false, AppFilterPolicy.MODE_WHITELIST,
+                    Collections.<String>emptySet(), Collections.<String>emptySet());
         }
     }
 
@@ -562,9 +570,17 @@ public class CarWithHook implements IXposedHookLoadPackage {
             prefs.reload();
             if (prefs.getFile().exists()) {
                 boolean master = prefs.getBoolean(KEY_MASTER_ENABLED, true);
+                String mode = AppFilterPolicy.normalizeFilterMode(
+                        prefs.getString(KEY_FILTER_MODE, AppFilterPolicy.MODE_WHITELIST));
                 Set<String> rawEnabled = prefs.getStringSet(KEY_ENABLED_APPS, null);
-                if (!master || (rawEnabled != null && !rawEnabled.isEmpty())) {
-                    Config c = new Config(master, AppFilterPolicy.decodeEnabledApps(rawEnabled));
+                Set<String> rawBlocked = prefs.getStringSet(KEY_BLOCKED_APPS, null);
+                if (!master
+                        || AppFilterPolicy.isBlacklistMode(mode)
+                        || (rawEnabled != null && !rawEnabled.isEmpty())
+                        || (rawBlocked != null && !rawBlocked.isEmpty())) {
+                    Config c = new Config(master, mode,
+                            AppFilterPolicy.decodeEnabledApps(rawEnabled),
+                            AppFilterPolicy.decodeBlockedApps(rawBlocked));
                     logConfigIfChanged(c, "xsp");
                     return c;
                 }
@@ -594,7 +610,8 @@ public class CarWithHook implements IXposedHookLoadPackage {
     private static void logConfigIfChanged(Config c, String via) {
         String sig = c == null
                 ? ("unavailable via " + via)
-                : ("master=" + c.masterEnabled + " filter=" + syntheticFilterSize(c) + " via " + via);
+                : ("master=" + c.masterEnabled + " mode=" + c.filterMode
+                        + " filter=" + syntheticFilterSize(c) + " via " + via);
         if (!sig.equals(sLastConfigLogSig)) {
             sLastConfigLogSig = sig;
             log("config: " + sig);
@@ -606,14 +623,23 @@ public class CarWithHook implements IXposedHookLoadPackage {
             return null;
         }
         boolean master = bundle.getBoolean("master", true);
+        String mode = AppFilterPolicy.normalizeFilterMode(
+                bundle.getString("filter_mode", AppFilterPolicy.MODE_WHITELIST));
         ArrayList<String> apps = bundle.getStringArrayList("enabled");
-        Set<String> raw = (apps == null || apps.isEmpty()) ? null : new HashSet<>(apps);
-        return new Config(master, AppFilterPolicy.decodeEnabledApps(raw));
+        Set<String> rawEnabled = (apps == null || apps.isEmpty()) ? null : new HashSet<>(apps);
+        ArrayList<String> blocked = bundle.getStringArrayList("blocked");
+        Set<String> rawBlocked = (blocked == null || blocked.isEmpty()) ? null : new HashSet<>(blocked);
+        return new Config(master, mode,
+                AppFilterPolicy.decodeEnabledApps(rawEnabled),
+                AppFilterPolicy.decodeBlockedApps(rawBlocked));
     }
 
     private static int syntheticFilterSize(Config c) {
         if (c == null) {
             return 0;
+        }
+        if (AppFilterPolicy.isBlacklistMode(c.filterMode)) {
+            return c.blockedApps.size();
         }
         if (c.enabledApps == null) {
             return -1;

@@ -19,6 +19,11 @@ public final class AppFilterPolicy {
     /** enabled_apps 哨兵：单元素表示 UI 全部取消勾选。 */
     public static final String NONE_SENTINEL = "com.ooxxcc.hypertweaks.carwith.none";
 
+    public static final String KEY_FILTER_MODE = "filter_mode";
+    public static final String KEY_BLOCKED_APPS = "blocked_apps";
+    public static final String MODE_WHITELIST = "whitelist";
+    public static final String MODE_BLACKLIST = "blacklist";
+
     public static final int SYNTHETIC_APP_ID_BASE = 2000;
     public static final int SYNTHETIC_APP_ID_SPAN = 28000;
 
@@ -144,6 +149,53 @@ public final class AppFilterPolicy {
             }
         }
         return SYNTHETIC_APP_ID_BASE + baseOffset;
+    }
+
+    /** 规范化过滤模式，默认沿用白名单模式保持与历史配置完全兼容。 */
+    public static String normalizeFilterMode(String raw) {
+        if (raw != null && MODE_BLACKLIST.equalsIgnoreCase(raw.trim())) {
+            return MODE_BLACKLIST;
+        }
+        return MODE_WHITELIST;
+    }
+
+    public static boolean isBlacklistMode(String mode) {
+        return MODE_BLACKLIST.equals(normalizeFilterMode(mode));
+    }
+
+    /** 解码黑名单包名集合（null 或空集表示不屏蔽任何非金融应用）。 */
+    public static Set<String> decodeBlockedApps(Set<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> clean = new HashSet<>();
+        for (String s : raw) {
+            if (s != null && !s.isEmpty() && !NONE_SENTINEL.equals(s)) {
+                clean.add(s);
+            }
+        }
+        return clean.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(clean);
+    }
+
+    /**
+     * 统一判定指定应用是否应合成加入 CarWith 投屏列表：
+     * - 金融/银行类应用在任何模式下均禁止自动合成投屏；
+     * - 黑名单模式：除 blockedApps 外全部放行（新安装应用自动放行）；
+     * - 白名单模式：enabledApps==null 表示全选放行，否则仅放行已勾选包名。
+     */
+    public static boolean shouldAllowSyntheticApp(
+            String pkg,
+            String label,
+            String mode,
+            Set<String> enabledApps,
+            Set<String> blockedApps) {
+        if (pkg == null || pkg.isEmpty() || isFinanceApp(pkg, label)) {
+            return false;
+        }
+        if (isBlacklistMode(mode)) {
+            return blockedApps == null || !blockedApps.contains(pkg);
+        }
+        return enabledApps == null || enabledApps.contains(pkg);
     }
 
     /** 校验跨进程传入的 Android 包名是否合法（防止异常/超长字符串污染快照）。 */
