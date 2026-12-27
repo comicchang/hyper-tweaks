@@ -69,11 +69,32 @@ public final class AncsPolicyTest {
         check(!AncsPolicy.isIphoneTarget(1, "Generic Android Phone"), "non-iPhone rejected");
 
         Set<String> blocked = AncsPolicy.parseBlockedBundles("com.apple.mobilecal,\n com.apple.reminders");
+        Set<String> allowed = AncsPolicy.parseBlockedBundles("com.tencent.xin, com.apple.mobilesms, com.xiaomi.hyperConnect");
         check(AncsPolicy.isBundleBlocked("COM.APPLE.MOBILECAL", blocked), "case-insensitive blocklist match");
         check(!AncsPolicy.isBundleBlocked("com.tencent.xin", blocked), "unblocked bundle passes");
         check(AncsPolicy.shouldBlockIncomingBundle("com.xiaomi.hyperConnect", blocked), "unified block catches loopback bundle");
         check(AncsPolicy.shouldBlockIncomingBundle("com.apple.mobilecal", blocked), "unified block catches user blocklist");
         check(!AncsPolicy.shouldBlockIncomingBundle("com.tencent.xin", blocked), "unified block allows normal bundle");
+
+        // 入站黑白名单策略（含白名单下依然强拦回环包）
+        check(AncsPolicy.normalizeFilterMode("WHITELIST").equals(AncsPolicy.MODE_WHITELIST), "normalize whitelist mode");
+        check(AncsPolicy.normalizeFilterMode("unknown").equals(AncsPolicy.MODE_BLACKLIST), "unknown mode defaults to blacklist");
+        check(AncsPolicy.shouldAllowIncomingBundle("com.tencent.xin", AncsPolicy.MODE_BLACKLIST, blocked, allowed), "inbound blacklist allows non-blocked");
+        check(!AncsPolicy.shouldAllowIncomingBundle("com.apple.mobilecal", AncsPolicy.MODE_BLACKLIST, blocked, allowed), "inbound blacklist blocks listed");
+        check(AncsPolicy.shouldAllowIncomingBundle("com.tencent.xin", AncsPolicy.MODE_WHITELIST, blocked, allowed), "inbound whitelist allows listed");
+        check(!AncsPolicy.shouldAllowIncomingBundle("com.apple.mobilemail", AncsPolicy.MODE_WHITELIST, blocked, allowed), "inbound whitelist blocks unlisted");
+        check(!AncsPolicy.shouldAllowIncomingBundle("com.xiaomi.hyperConnect", AncsPolicy.MODE_WHITELIST, blocked, allowed), "inbound whitelist still blocks loopback bundle");
+
+        // 出站黑白名单策略（大小写不敏感 + 回环免疫）
+        Set<String> outBlocked = AncsPolicy.parseBlockedBundles("com.taobao.taobao, com.eg.android.AlipayGphone");
+        Set<String> outAllowed = AncsPolicy.parseBlockedBundles("com.tencent.mm, com.milink.service");
+        check(AncsPolicy.shouldAllowOutgoingPackage("com.tencent.mm", "com.ooxxcc.hypertweaks", AncsPolicy.MODE_BLACKLIST, outBlocked, outAllowed), "outbound blacklist allows normal");
+        check(!AncsPolicy.shouldAllowOutgoingPackage("com.eg.android.AlipayGphone", "com.ooxxcc.hypertweaks", AncsPolicy.MODE_BLACKLIST, outBlocked, outAllowed), "outbound blacklist blocks mixed-case pkg");
+        check(AncsPolicy.shouldAllowOutgoingPackage("com.tencent.mm", "com.ooxxcc.hypertweaks", AncsPolicy.MODE_WHITELIST, outBlocked, outAllowed), "outbound whitelist allows listed");
+        check(!AncsPolicy.shouldAllowOutgoingPackage("com.taobao.taobao", "com.ooxxcc.hypertweaks", AncsPolicy.MODE_WHITELIST, outBlocked, outAllowed), "outbound whitelist blocks unlisted");
+        check(!AncsPolicy.shouldAllowOutgoingPackage("com.milink.service", "com.ooxxcc.hypertweaks", AncsPolicy.MODE_WHITELIST, outBlocked, outAllowed), "outbound whitelist still blocks milink loopback");
+        check(AncsPolicy.commonIosPresets().length >= 30, "common iOS presets populated");
+        check("a\nb".equals(AncsPolicy.formatTokenLines(AncsPolicy.parseBlockedBundles("b, a"))), "formatTokenLines sorted");
 
         check(AncsPolicy.hasXiaomiNativeAppleIcon("com.apple.MobileSMS"), "native Xiaomi Apple icon detected");
         check(!AncsPolicy.hasXiaomiNativeAppleIcon("com.alipay.iphoneclient"), "third-party iOS app uses local mapper");

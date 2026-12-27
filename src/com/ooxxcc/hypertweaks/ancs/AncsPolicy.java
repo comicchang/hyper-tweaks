@@ -29,7 +29,15 @@ public final class AncsPolicy {
     public static final String KEY_STALE_SECONDS = "stale_seconds";
     public static final String KEY_DEDUP_ENABLED = "dedup_enabled";
     public static final String KEY_LOCAL_ICONS = "local_icons";
+    public static final String KEY_INBOUND_MODE = "inbound_filter_mode";
     public static final String KEY_BLOCKED_BUNDLES = "blocked_bundles";
+    public static final String KEY_ALLOWED_BUNDLES = "allowed_bundles";
+    public static final String KEY_OUTBOUND_MODE = "outbound_filter_mode";
+    public static final String KEY_OUTBOUND_BLOCKED_PKGS = "outbound_blocked_pkgs";
+    public static final String KEY_OUTBOUND_ALLOWED_PKGS = "outbound_allowed_pkgs";
+
+    public static final String MODE_BLACKLIST = "blacklist";
+    public static final String MODE_WHITELIST = "whitelist";
 
     public static final long DEFAULT_STALE_SECONDS = 90L;
     public static final long MIN_STALE_SECONDS = 15L;
@@ -208,15 +216,90 @@ public final class AncsPolicy {
         return deviceName != null && deviceName.toLowerCase(Locale.US).contains("iphone");
     }
 
+    /** 常用 iOS 应用预设项（供界面快捷勾选入站黑白名单，不依赖联网查询）。 */
+    public static final class IosAppPreset {
+        public final String label;
+        public final String bundleId;
+
+        public IosAppPreset(String label, String bundleId) {
+            this.label = label;
+            this.bundleId = bundleId;
+        }
+    }
+
+    private static final IosAppPreset[] COMMON_IOS_PRESETS = {
+            new IosAppPreset("电话", "com.apple.mobilephone"),
+            new IosAppPreset("信息 (SMS/iMessage)", "com.apple.mobilesms"),
+            new IosAppPreset("微信", "com.tencent.xin"),
+            new IosAppPreset("QQ", "com.tencent.mqq"),
+            new IosAppPreset("企业微信", "com.tencent.ww"),
+            new IosAppPreset("飞书", "com.bytedance.ee.lark"),
+            new IosAppPreset("钉钉", "com.laiwang.dingtalk"),
+            new IosAppPreset("Telegram", "ph.telegra.telegraph"),
+            new IosAppPreset("WhatsApp", "net.whatsapp.whatsapp"),
+            new IosAppPreset("Discord", "com.hammerandchisel.discord"),
+            new IosAppPreset("Slack", "com.tinyspeck.chatlyio"),
+            new IosAppPreset("Teams", "com.microsoft.skype.teams"),
+            new IosAppPreset("支付宝", "com.alipay.iphoneclient"),
+            new IosAppPreset("招商银行", "com.cmbchina.mpb"),
+            new IosAppPreset("淘宝", "com.taobao.taobao4iphone"),
+            new IosAppPreset("闲鱼", "com.taobao.fleamarket"),
+            new IosAppPreset("京东", "com.360buy.jdmobile"),
+            new IosAppPreset("拼多多", "com.xunmeng.pinduoduo"),
+            new IosAppPreset("美团", "com.meituan.imeituan"),
+            new IosAppPreset("美团外卖", "com.meituan.itakeaway"),
+            new IosAppPreset("饿了么", "me.ele.ios.eleme"),
+            new IosAppPreset("菜鸟", "com.cainiao.cnwireless"),
+            new IosAppPreset("顺丰速运", "com.sf-express.waybill"),
+            new IosAppPreset("小红书", "com.xingin.discover"),
+            new IosAppPreset("微博", "com.sina.weibo"),
+            new IosAppPreset("抖音", "com.ss.iphone.ugc.aweme"),
+            new IosAppPreset("哔哩哔哩", "tv.danmaku.bilianime"),
+            new IosAppPreset("知乎", "com.zhihu.ios"),
+            new IosAppPreset("X (Twitter)", "com.atebits.tweetie2"),
+            new IosAppPreset("Apple 邮件", "com.apple.mobilemail"),
+            new IosAppPreset("Gmail", "com.google.gmail"),
+            new IosAppPreset("Outlook", "com.microsoft.office.outlook"),
+            new IosAppPreset("QQ 邮箱", "com.tencent.qqmail"),
+            new IosAppPreset("Apple 日历", "com.apple.mobilecal"),
+            new IosAppPreset("Apple 提醒事项", "com.apple.reminders"),
+            new IosAppPreset("Apple 钱包", "com.apple.passbook"),
+            new IosAppPreset("查找 (Find My)", "com.apple.findmy"),
+            new IosAppPreset("滴滴出行", "com.xiaojukeji.didi"),
+            new IosAppPreset("铁路 12306", "cn.12306.rails12306"),
+            new IosAppPreset("航旅纵横", "com.umetrip.umetrip"),
+            new IosAppPreset("ChatGPT", "com.openai.chat"),
+            new IosAppPreset("DeepSeek", "com.deepseek.chat")
+    };
+
+    public static IosAppPreset[] commonIosPresets() {
+        return COMMON_IOS_PRESETS.clone();
+    }
+
+    public static String normalizeFilterMode(String raw) {
+        if (raw != null && MODE_WHITELIST.equalsIgnoreCase(raw.trim())) {
+            return MODE_WHITELIST;
+        }
+        return MODE_BLACKLIST;
+    }
+
+    public static boolean isWhitelistMode(String mode) {
+        return MODE_WHITELIST.equals(normalizeFilterMode(mode));
+    }
+
     public static boolean isLoopbackPackage(String pkg, String selfPkg) {
         if (pkg == null || pkg.isEmpty()) {
             return true;
         }
-        if (selfPkg != null && selfPkg.equals(pkg)) {
+        String norm = pkg.trim().toLowerCase(Locale.US);
+        if (norm.isEmpty()) {
+            return true;
+        }
+        if (selfPkg != null && norm.equals(selfPkg.trim().toLowerCase(Locale.US))) {
             return true;
         }
         for (String loopbackPkg : LOOPBACK_ANDROID_PKGS) {
-            if (loopbackPkg.equals(pkg)) {
+            if (loopbackPkg.equals(norm)) {
                 return true;
             }
         }
@@ -240,9 +323,68 @@ public final class AncsPolicy {
         return false;
     }
 
-    /** 入站统一过滤：内置拦截小米互联服务回环包，以及用户自定义屏蔽的 iOS Bundle ID。 */
+    /** 兼容旧调用：黑名单模式下的入站拦截判定。 */
     public static boolean shouldBlockIncomingBundle(String appIdentifier, Set<String> blocked) {
-        return isLoopbackIosBundle(appIdentifier) || isBundleBlocked(appIdentifier, blocked);
+        return !shouldAllowIncomingBundle(appIdentifier, MODE_BLACKLIST, blocked, Collections.<String>emptySet());
+    }
+
+    /**
+     * 入站（iPhone → 小米）统一黑白名单判定：
+     * - 内置小米互联服务回环包在任何模式下均强制拦截；
+     * - 白名单模式：仅放行 allowed 集合中的 iOS Bundle ID；
+     * - 黑名单模式：放行除 blocked 集合外的 iOS Bundle ID。
+     */
+    public static boolean shouldAllowIncomingBundle(
+            String appIdentifier,
+            String mode,
+            Set<String> blocked,
+            Set<String> allowed) {
+        if (appIdentifier == null || appIdentifier.trim().isEmpty()) {
+            return false;
+        }
+        if (isLoopbackIosBundle(appIdentifier)) {
+            return false;
+        }
+        if (isWhitelistMode(mode)) {
+            return isBundleBlocked(appIdentifier, allowed);
+        }
+        return !isBundleBlocked(appIdentifier, blocked);
+    }
+
+    /**
+     * 出站（小米 → iPhone）统一黑白名单判定：
+     * - 内置 com.milink.service / 跨屏协同 / 模块自身包在任何模式下均强制拦截；
+     * - 白名单模式：仅放行 allowed 集合中的安卓包名；
+     * - 黑名单模式：放行除 blocked 集合外的安卓包名。
+     */
+    public static boolean shouldAllowOutgoingPackage(
+            String androidPkg,
+            String selfPkg,
+            String mode,
+            Set<String> blocked,
+            Set<String> allowed) {
+        if (isLoopbackPackage(androidPkg, selfPkg)) {
+            return false;
+        }
+        if (isWhitelistMode(mode)) {
+            return isBundleBlocked(androidPkg, allowed);
+        }
+        return !isBundleBlocked(androidPkg, blocked);
+    }
+
+    /** 将字符串集合格式化为换行分隔文本，便于界面输入框展示与持久保存。 */
+    public static String formatTokenLines(Set<String> tokens) {
+        if (tokens == null || tokens.isEmpty()) {
+            return "";
+        }
+        java.util.List<String> sorted = new java.util.ArrayList<>(tokens);
+        Collections.sort(sorted);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < sorted.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(sorted.get(i));
+        }
+        return sb.toString();
     }
 
     public static Set<String> parseBlockedBundles(String raw) {

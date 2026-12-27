@@ -69,11 +69,18 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
         final long staleSeconds;
         final boolean dedupEnabled;
         final boolean localIcons;
+        final String inboundMode;
         final Set<String> blockedBundles;
+        final Set<String> allowedBundles;
+        final String outboundMode;
+        final Set<String> outboundBlockedPkgs;
+        final Set<String> outboundAllowedPkgs;
 
         Config(boolean master, boolean unlockIncoming, boolean unlockOutgoing,
                boolean outgoingOnlyLocked, boolean suppressStale, long staleSeconds,
-               boolean dedupEnabled, boolean localIcons, Set<String> blockedBundles) {
+               boolean dedupEnabled, boolean localIcons,
+               String inboundMode, Set<String> blockedBundles, Set<String> allowedBundles,
+               String outboundMode, Set<String> outboundBlockedPkgs, Set<String> outboundAllowedPkgs) {
             this.master = master;
             this.unlockIncoming = unlockIncoming;
             this.unlockOutgoing = unlockOutgoing;
@@ -82,13 +89,20 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
             this.staleSeconds = AncsPolicy.clampStaleSeconds(staleSeconds);
             this.dedupEnabled = dedupEnabled;
             this.localIcons = localIcons;
+            this.inboundMode = AncsPolicy.normalizeFilterMode(inboundMode);
             this.blockedBundles = blockedBundles;
+            this.allowedBundles = allowedBundles;
+            this.outboundMode = AncsPolicy.normalizeFilterMode(outboundMode);
+            this.outboundBlockedPkgs = outboundBlockedPkgs;
+            this.outboundAllowedPkgs = outboundAllowedPkgs;
         }
 
         static Config defaults() {
+            Set<String> empty = AncsPolicy.parseBlockedBundles("");
             return new Config(true, true, true, true, true,
                     AncsPolicy.DEFAULT_STALE_SECONDS, true, true,
-                    AncsPolicy.parseBlockedBundles(""));
+                    AncsPolicy.MODE_BLACKLIST, empty, empty,
+                    AncsPolicy.MODE_BLACKLIST, empty, empty);
         }
     }
 
@@ -158,8 +172,16 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                             sharedPrefs.getLong(AncsPolicy.KEY_STALE_SECONDS, AncsPolicy.DEFAULT_STALE_SECONDS),
                             sharedPrefs.getBoolean(AncsPolicy.KEY_DEDUP_ENABLED, true),
                             sharedPrefs.getBoolean(AncsPolicy.KEY_LOCAL_ICONS, true),
+                            sharedPrefs.getString(AncsPolicy.KEY_INBOUND_MODE, AncsPolicy.MODE_BLACKLIST),
                             AncsPolicy.parseBlockedBundles(
-                                    sharedPrefs.getString(AncsPolicy.KEY_BLOCKED_BUNDLES, "")));
+                                    sharedPrefs.getString(AncsPolicy.KEY_BLOCKED_BUNDLES, "")),
+                            AncsPolicy.parseBlockedBundles(
+                                    sharedPrefs.getString(AncsPolicy.KEY_ALLOWED_BUNDLES, "")),
+                            sharedPrefs.getString(AncsPolicy.KEY_OUTBOUND_MODE, AncsPolicy.MODE_BLACKLIST),
+                            AncsPolicy.parseBlockedBundles(
+                                    sharedPrefs.getString(AncsPolicy.KEY_OUTBOUND_BLOCKED_PKGS, "")),
+                            AncsPolicy.parseBlockedBundles(
+                                    sharedPrefs.getString(AncsPolicy.KEY_OUTBOUND_ALLOWED_PKGS, "")));
                 }
             } catch (Throwable ignored) {
             }
@@ -209,7 +231,8 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                             }
                             String appId = param.args.length > 1 && param.args[1] instanceof String
                                     ? (String) param.args[1] : "";
-                            if (AncsPolicy.shouldBlockIncomingBundle(appId, cfg.blockedBundles)) {
+                            if (!AncsPolicy.shouldAllowIncomingBundle(
+                                    appId, cfg.inboundMode, cfg.blockedBundles, cfg.allowedBundles)) {
                                 param.setResult(Boolean.FALSE);
                                 return;
                             }
@@ -257,7 +280,8 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                 if (appId.isEmpty()) {
                                     return;
                                 }
-                                if (AncsPolicy.shouldBlockIncomingBundle(appId, cfg.blockedBundles)) {
+                                if (!AncsPolicy.shouldAllowIncomingBundle(
+                                        appId, cfg.inboundMode, cfg.blockedBundles, cfg.allowedBundles)) {
                                     param.setResult(null);
                                     return;
                                 }
@@ -363,15 +387,22 @@ public final class AncsBridgeHook implements IXposedHookLoadPackage {
                                     param.setResult(Boolean.FALSE);
                                     return;
                                 }
+                                int devType = invokeIntWithFallback(sub, -1, "getDeviceType", "deviceType", "mDeviceType");
+                                String devName = invokeStringWithFallback(sub, "getDeviceName", "deviceName", "mDeviceName");
+                                if (!AncsPolicy.isIphoneTarget(devType, devName)) {
+                                    return;
+                                }
+                                // 仅对 iPhone 目标应用出站黑白名单，避免误伤平板/车机等其他互联设备
+                                if (!AncsPolicy.shouldAllowOutgoingPackage(
+                                        sbn.getPackageName(), MainHook.PKG_SELF,
+                                        cfg.outboundMode, cfg.outboundBlockedPkgs, cfg.outboundAllowedPkgs)) {
+                                    param.setResult(Boolean.FALSE);
+                                    return;
+                                }
                                 if (!cfg.unlockOutgoing || Boolean.TRUE.equals(param.getResult())) {
                                     return;
                                 }
                                 if (invokeIntWithFallback(sub, 0, "getDeviceSwitch", "deviceSwitch", "mDeviceSwitch") != 1) {
-                                    return;
-                                }
-                                int devType = invokeIntWithFallback(sub, -1, "getDeviceType", "deviceType", "mDeviceType");
-                                String devName = invokeStringWithFallback(sub, "getDeviceName", "deviceName", "mDeviceName");
-                                if (!AncsPolicy.isIphoneTarget(devType, devName)) {
                                     return;
                                 }
                                 if (cfg.outgoingOnlyLocked) {
