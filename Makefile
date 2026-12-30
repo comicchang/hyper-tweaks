@@ -10,16 +10,19 @@ test-java:
 	@javac --release 11 -d out/test-classes \
 		src/com/ooxxcc/hypertweaks/PinyinHelper.java \
 		src/com/ooxxcc/hypertweaks/carwith/AppFilterPolicy.java \
+		src/com/ooxxcc/hypertweaks/carwith/CarLinkDexResolver.java \
 		src/com/ooxxcc/hypertweaks/search/SmartScoreEngine.java \
 		src/com/ooxxcc/hypertweaks/nfc/CardRingRouter.java \
 		src/com/ooxxcc/hypertweaks/ancs/AncsPolicy.java \
 		tests/PinyinHelperTest.java \
 		tests/AppFilterPolicyTest.java \
+		tests/CarLinkDexResolverTest.java \
 		tests/SmartScoreEngineTest.java \
 		tests/CardRingRouterTest.java \
 		tests/AncsPolicyTest.java
 	@java -cp out/test-classes com.ooxxcc.hypertweaks.PinyinHelperTest
 	@java -cp out/test-classes com.ooxxcc.hypertweaks.carwith.AppFilterPolicyTest
+	@java -cp out/test-classes com.ooxxcc.hypertweaks.carwith.CarLinkDexResolverTest
 	@java -cp out/test-classes com.ooxxcc.hypertweaks.search.SmartScoreEngineTest
 	@java -cp out/test-classes com.ooxxcc.hypertweaks.nfc.CardRingRouterTest
 	@java -cp out/test-classes com.ooxxcc.hypertweaks.ancs.AncsPolicyTest

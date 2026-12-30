@@ -45,11 +45,14 @@ public class CarWithHook implements IXposedHookLoadPackage {
     private static final String TAG = "HyperTweaks:CarWith";
     public static final String TARGET_PKG = "com.miui.carlink";
 
-    // CarWith 4.0.20-20260923 (versionCode 104000020) 混淆符号
+    // CarWith 4.0.x 核心稳定符号（混淆漂移的全屏门与反射诊断入口由 CarLinkDexResolver 动态解析）
     private static final String CLS_MGR = "com.carwith.common.utils.d0";
     private static final String CLS_ITEM = "com.carwith.common.bean.AppWhiteItem";
     private static final String CLS_CLOUD = "com.carwith.common.bean.CloudControlBean";
-    private static final String CLS_REFLECTOR = "com.carwith.common.utils.a2";
+    private static final String[] FALLBACK_FS_CLASSES = {"o1.i", "o1.j"};
+    private static final String[] FALLBACK_REFLECTOR_CLASSES = {
+            "com.carwith.common.utils.f2", "com.carwith.common.utils.a2"
+    };
 
     private static final long CONFIG_TTL_MS = 5_000L;
     private static final long SYNTHETIC_TTL_MS = 15_000L;
@@ -147,10 +150,13 @@ public class CarWithHook implements IXposedHookLoadPackage {
             log("target class " + CLS_MGR + " absent in process=" + lpparam.processName + ", skipping whitelist hooks");
             return;
         }
+        String hostApk = (lpparam.appInfo != null) ? lpparam.appInfo.sourceDir : null;
+        CarLinkDexResolver.Symbols dexSyms = CarLinkDexResolver.resolveFromApk(hostApk);
+        log("dex symbols: " + dexSyms);
         int wlCount = hookWhitelistAccessors(lpparam.classLoader);
         int blCount = hookBlacklist(lpparam.classLoader);
-        boolean fsOk = hookFullscreenGate(lpparam.classLoader);
-        int diagCount = hookDiagnostics(lpparam.classLoader);
+        boolean fsOk = hookFullscreenGate(lpparam.classLoader, dexSyms);
+        int diagCount = hookDiagnostics(lpparam.classLoader, dexSyms);
         log("hooks installed: ctx=" + ctxOk + " whitelist=" + wlCount + "/4 blacklist=" + blCount
                 + "/3 fullscreen=" + fsOk + " diag=" + diagCount + "/2");
     }
@@ -246,52 +252,92 @@ public class CarWithHook implements IXposedHookLoadPackage {
         return count;
     }
 
-    private static boolean hookFullscreenGate(ClassLoader cl) {
-        try {
-            XposedHelpers.findAndHookMethod("o1.j", cl, "a", String.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (!getConfigSnapshot().masterEnabled) {
-                                return;
-                            }
-                            param.setResult(true);
-                        }
-                    });
-            return true;
-        } catch (Throwable t) {
-            log("hook o1.j.a failed: " + t);
-            return false;
+    private static boolean hookFullscreenGate(ClassLoader cl, CarLinkDexResolver.Symbols syms) {
+        XC_MethodHook allowFullscreen = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (!getConfigSnapshot().masterEnabled) {
+                    return;
+                }
+                param.setResult(true);
+            }
+        };
+        if (syms != null && syms.fullscreenClass != null && syms.fullscreenMethod != null) {
+            if (tryHookMethod(cl, syms.fullscreenClass, syms.fullscreenMethod, allowFullscreen, String.class)) {
+                log("fullscreen gate hooked: " + syms.fullscreenClass + "." + syms.fullscreenMethod);
+                return true;
+            }
         }
+        for (String cls : FALLBACK_FS_CLASSES) {
+            if (tryHookMethod(cl, cls, "a", allowFullscreen, String.class)) {
+                log("fullscreen gate hooked (fallback): " + cls + ".a");
+                return true;
+            }
+        }
+        log("hook fullscreen gate failed (no matching candidate)");
+        return false;
     }
 
-    private static int hookDiagnostics(ClassLoader cl) {
+    private static int hookDiagnostics(ClassLoader cl, CarLinkDexResolver.Symbols syms) {
         int count = 0;
-        try {
-            XposedHelpers.findAndHookMethod(CLS_REFLECTOR, cl, "c0", Bundle.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            log("setAppWindowCastWhiteList <- " + describe((Bundle) param.args[0]));
-                        }
-                    });
-            count++;
-        } catch (Throwable t) {
-            log("hook a2.c0 diagnostic failed: " + t);
+        XC_MethodHook bundleHook = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                log("setAppWindowCastWhiteList <- " + describe((Bundle) param.args[0]));
+            }
+        };
+        XC_MethodHook listHook = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                log("addThirdCastAppSet <- " + summarize((List<?>) param.args[0]));
+            }
+        };
+
+        boolean wlHooked = false;
+        boolean thirdHooked = false;
+        if (syms != null && syms.reflectorClass != null) {
+            if (syms.setWhiteListMethod != null
+                    && tryHookMethod(cl, syms.reflectorClass, syms.setWhiteListMethod, bundleHook, Bundle.class)) {
+                wlHooked = true;
+                count++;
+            }
+            if (syms.addThirdCastMethod != null
+                    && tryHookMethod(cl, syms.reflectorClass, syms.addThirdCastMethod, listHook, List.class)) {
+                thirdHooked = true;
+                count++;
+            }
         }
-        try {
-            XposedHelpers.findAndHookMethod(CLS_REFLECTOR, cl, "b", List.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            log("addThirdCastAppSet <- " + summarize((List<?>) param.args[0]));
-                        }
-                    });
-            count++;
-        } catch (Throwable t) {
-            log("hook a2.b diagnostic failed: " + t);
+        for (String cls : FALLBACK_REFLECTOR_CLASSES) {
+            if (!wlHooked && tryHookMethod(cl, cls, "c0", bundleHook, Bundle.class)) {
+                wlHooked = true;
+                count++;
+            }
+            if (!thirdHooked && tryHookMethod(cl, cls, "b", listHook, List.class)) {
+                thirdHooked = true;
+                count++;
+            }
+        }
+        if (!wlHooked) {
+            log("hook setAppWindowCastWhiteList diagnostic failed");
+        }
+        if (!thirdHooked) {
+            log("hook addThirdCastAppSet diagnostic failed");
         }
         return count;
+    }
+
+    private static boolean tryHookMethod(
+            ClassLoader cl, String clsName, String method, XC_MethodHook hook, Class<?>... params) {
+        Class<?> cls = XposedHelpers.findClassIfExists(clsName, cl);
+        if (cls == null) {
+            return false;
+        }
+        try {
+            XposedHelpers.findAndHookMethod(cls, method, append(params, hook));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean hookQuietly(ClassLoader cl, XC_MethodHook hook, String cls,
